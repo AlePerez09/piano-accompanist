@@ -1,0 +1,11 @@
+[package]
+name = "accompanist"
+version = "0.1.0"
+edition = "2021"
+description = "Follows a pianist through a score and plays the accompaniment in time"
+
+[dependencies]
+midly = { version = "0.5", default-features = false, features = ["std"] }
+
+[profile.release]
+debug = 1

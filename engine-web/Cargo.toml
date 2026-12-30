@@ -1,0 +1,16 @@
+[package]
+name = "engine-web"
+version = "0.1.0"
+edition = "2021"
+description = "Runs the accompanist engine in a browser"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+accompanist = { path = "../engine" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true

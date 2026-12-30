@@ -1,0 +1,78 @@
+package accompanist.practice;
+
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
+
+/** The piece that comes with the app, and those the player has added. */
+@Repository
+public class Pieces {
+    /** @param builtIn whether the piece comes with the app and so cannot be removed */
+    public record Piece(String id, String title, boolean builtIn) {}
+
+    private static final Piece INCLUDED = new Piece("ode-to-joy", "Ode to Joy, Beethoven", true);
+
+    private final JdbcClient db;
+    private final byte[] includedMidi;
+
+    Pieces(JdbcClient db) throws IOException {
+        this.db = db;
+        this.includedMidi = new ClassPathResource("pieces/ode-to-joy.mid").getContentAsByteArray();
+    }
+
+    /** The included piece, then added ones by title. */
+    public List<Piece> all() {
+        var pieces = new ArrayList<Piece>();
+        pieces.add(INCLUDED);
+        pieces.addAll(db.sql("SELECT id, title FROM piece ORDER BY LOWER(title), added_at")
+                .query((row, n) -> new Piece(row.getString("id"), row.getString("title"), false))
+                .list());
+        return pieces;
+    }
+
+    public Optional<byte[]> midi(String id) {
+        if (id.equals(INCLUDED.id())) {
+            return Optional.of(includedMidi);
+        }
+        return db.sql("SELECT midi FROM piece WHERE id = ?")
+                .param(id)
+                .query((row, n) -> row.getBytes("midi"))
+                .optional();
+    }
+
+    public Optional<Melody> melody(String id) {
+        return midi(id).map(midi -> {
+            try {
+                return Melody.read(new ByteArrayInputStream(midi));
+            } catch (IOException e) {
+                throw new IllegalStateException("Piece " + id + " was stored but cannot be read", e);
+            }
+        });
+    }
+
+    public Piece add(String title, byte[] midi) {
+        var piece = new Piece(UUID.randomUUID().toString(), title, false);
+        db.sql("INSERT INTO piece (id, title, midi, added_at) VALUES (?, ?, ?, ?)")
+                .params(piece.id(), title, midi, OffsetDateTime.now())
+                .update();
+        return piece;
+    }
+
+    /** Removes an added piece and its practice history. Returns false if there is no such piece. */
+    @Transactional
+    public boolean remove(String id) {
+        if (db.sql("DELETE FROM piece WHERE id = ?").param(id).update() == 0) {
+            return false;
+        }
+        db.sql("DELETE FROM session WHERE piece = ?").param(id).update();
+        return true;
+    }
+}

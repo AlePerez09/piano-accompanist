@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Accompanist</title>
+<meta name="theme-color" content="#f3f6f8">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1 id="title">Loading…</h1>
+  <div class="controls">
+    <label>Piece <select id="piece" disabled></select></label>
+    <button id="add" disabled>Add a MIDI file</button>
+    <button id="remove" hidden>Remove this piece</button>
+    <input type="file" id="file" accept=".mid,.midi,audio/midi" hidden>
+  </div>
+  <p><span id="input">Play with your computer keyboard, or click the keys.</span>
+    <button id="connect" hidden>Connect a MIDI piano</button></p>
+</header>
+<main>
+  <section aria-label="Performance">
+    <div class="status" id="stage">
+      <strong id="status" role="status">Getting ready</strong>
+      <span id="tempo"></span>
+    </div>
+    <canvas id="roll" aria-label="Scrolling score with your notes marked"></canvas>
+    <div id="keys" aria-label="Piano keys"></div>
+    <p id="octave"></p>
+    <div class="controls">
+      <button id="play" class="primary" disabled>Start playing</button>
+      <label class="simulated">or watch a simulated player
+        <select id="scenario">
+          <option value="0">playing steadily</option>
+          <option value="1">with expressive tempo</option>
+          <option value="2">speeding up</option>
+          <option value="3">stopping for two seconds</option>
+          <option value="4">making mistakes</option>
+          <option value="5">skipping a bar</option>
+          <option value="6">repeating two bars</option>
+          <option value="7" selected>doing everything at once</option>
+        </select>
+      </label>
+      <button id="demo" disabled>Watch</button>
+      <label id="echo-option" hidden><input type="checkbox" id="echo"> Sound my piano through this device</label>
+    </div>
+    <p id="error" class="error" role="alert"></p>
+  </section>
+  <section aria-labelledby="practice-heading">
+    <h2 id="practice-heading">Your practice</h2>
+    <p id="advice"></p>
+    <div class="scroll">
+      <table id="history" hidden>
+        <thead><tr><th>Played</th><th>Right notes</th><th>Wrong</th><th>Missed</th><th>Extra</th><th>Tempo drift</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+<dialog id="import" aria-labelledby="import-heading">
+  <form id="import-form">
+    <h2 id="import-heading">Add a piece</h2>
+    <label>Title <input id="import-title" required maxlength="100" autocomplete="off"></label>
+    <label>Part you will play <select id="import-part"></select></label>
+    <p id="import-summary"></p>
+    <p id="import-error" class="error" role="alert"></p>
+    <div class="controls">
+      <button id="import-add" class="primary">Add piece</button>
+      <button id="import-cancel" type="button">Cancel</button>
+    </div>
+  </form>
+</dialog>
+<script type="module" src="app.js"></script>
+</body>
+</html>
