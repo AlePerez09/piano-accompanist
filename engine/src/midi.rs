@@ -1,6 +1,6 @@
 //! Reading and writing scores as standard MIDI files.
 
-use crate::score::{Note, Score};
+use crate::score::{Note, Score, Step};
 use midly::{Format, Header, MetaMessage, MidiMessage, Smf, Timing, Track, TrackEvent, TrackEventKind};
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -31,22 +31,65 @@ pub fn parts(bytes: &[u8]) -> Result<Vec<Part>, Box<dyn Error>> {
     Ok(read(bytes)?.parts)
 }
 
-/// Loads a MIDI file. The player takes the top line of the given part, and the
-/// accompaniment is everything else, including the rest of that part's chords.
-pub fn load(bytes: &[u8], part: usize) -> Result<Score, Box<dyn Error>> {
-    let mut file = read(bytes)?;
-    if part >= file.parts.len() {
+/// How much of the chosen parts the player takes on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Take {
+    EveryNote,
+    /// Only the highest line, leaving the rest to the computer.
+    TopLine,
+}
+
+/// Loads a MIDI file. The player takes the given parts, for example both hands,
+/// and the accompaniment is everything else.
+pub fn load(bytes: &[u8], parts: &[usize], take: Take) -> Result<Score, Box<dyn Error>> {
+    let file = read(bytes)?;
+    if let Some(part) = parts.iter().find(|&&p| p >= file.parts.len()) {
         return Err(format!("there is no part {part}: {} parts have notes", file.parts.len()).into());
     }
-    let (melody, mut accompaniment) = split_top_line(&file.parts.remove(part).notes);
-    accompaniment.extend(file.parts.into_iter().flat_map(|p| p.notes));
+    let mut chosen = Vec::new();
+    let mut accompaniment = Vec::new();
+    for (i, part) in file.parts.into_iter().enumerate() {
+        let side = if parts.contains(&i) { &mut chosen } else { &mut accompaniment };
+        side.extend(part.notes);
+    }
+    if chosen.is_empty() {
+        return Err("choose at least one part to play".into());
+    }
+    chosen.sort_by(|a, b| a.beat.total_cmp(&b.beat).then(a.pitch.cmp(&b.pitch)));
+    if take == Take::TopLine {
+        let (top_line, rest) = split_top_line(&chosen);
+        chosen = top_line;
+        accompaniment.extend(rest);
+    }
     accompaniment.sort_by(|a, b| a.beat.total_cmp(&b.beat));
     Ok(Score {
-        melody,
+        steps: steps(&chosen),
         accompaniment,
         beats_per_bar: file.beats_per_bar,
         seconds_per_beat: file.seconds_per_beat,
     })
+}
+
+/// Splits off the notes that start together with the first one.
+fn split_chord(notes: &[Note]) -> (&[Note], &[Note]) {
+    let first = notes.first().map_or(0.0, |n| n.beat);
+    notes.split_at(notes.partition_point(|n| n.beat < first + CHORD))
+}
+
+/// Groups notes in beat order into steps, each starting on one exact beat.
+fn steps(notes: &[Note]) -> Vec<Step> {
+    let mut steps = Vec::new();
+    let mut remaining = notes;
+    while let Some(first) = remaining.first() {
+        let (chord, later) = split_chord(remaining);
+        remaining = later;
+        let mut notes: Vec<Note> = chord.iter().map(|n| Note { beat: first.beat, ..*n }).collect();
+        // Two hands can share a key; the longer note stands for both.
+        notes.sort_by(|a, b| a.pitch.cmp(&b.pitch).then(b.beats.total_cmp(&a.beats)));
+        notes.dedup_by_key(|n| n.pitch);
+        steps.push(Step { beat: first.beat, notes });
+    }
+    steps
 }
 
 /// Separates the highest line from the notes beneath it. Expects beat order.
@@ -55,10 +98,9 @@ fn split_top_line(notes: &[Note]) -> (Vec<Note>, Vec<Note>) {
     let mut rest = Vec::new();
     let mut remaining = notes;
     while let Some(first) = remaining.first() {
-        let size = remaining.partition_point(|n| n.beat < first.beat + CHORD);
-        let (chord, later) = remaining.split_at(size);
+        let (chord, later) = split_chord(remaining);
         remaining = later;
-        let top = (0..size).max_by_key(|&i| chord[i].pitch).unwrap_or(0);
+        let top = (0..chord.len()).max_by_key(|&i| chord[i].pitch).unwrap_or(0);
         let under_held_note = top_line.last().is_some_and(|held| {
             held.pitch > chord[top].pitch && held.beat + held.beats - first.beat > HELD
         });
@@ -79,6 +121,8 @@ fn read(bytes: &[u8]) -> Result<File, Box<dyn Error>> {
         return Err("MIDI files timed in film frames are not supported".into());
     };
     let ticks = f64::from(ticks.as_int().max(1));
+    // Rounded to what `save` can write, so a saved score loads back unchanged.
+    let to_beat = |tick: u64| (tick as f64 / ticks * f64::from(TICKS)).round() / f64::from(TICKS);
     let mut tempo = None;
     let mut meter = None;
     let mut parts = Vec::new();
@@ -111,8 +155,8 @@ fn read(bytes: &[u8]) -> Result<File, Box<dyn Error>> {
                     } else if let Some(i) = held.iter().position(|h| (h.0, h.1) == (channel, key)) {
                         let (_, _, start) = held.remove(i);
                         channels.entry(channel).or_default().push(Note {
-                            beat: start as f64 / ticks,
-                            beats: (now - start) as f64 / ticks,
+                            beat: to_beat(start),
+                            beats: to_beat(now) - to_beat(start),
                             pitch: key,
                         });
                     }
@@ -140,7 +184,7 @@ fn read(bytes: &[u8]) -> Result<File, Box<dyn Error>> {
     })
 }
 
-/// Writes a score as a MIDI file with the melody as its first part.
+/// Writes a score as a MIDI file with the player's notes as its first part.
 pub fn save(score: &Score) -> Result<Vec<u8>, Box<dyn Error>> {
     // MIDI writes a bar as a whole number of notes: 3.5 beats is 7/8.
     let (top, bottom) = (2..=6)
@@ -154,7 +198,8 @@ pub fn save(score: &Score) -> Result<Vec<u8>, Box<dyn Error>> {
         meta(MetaMessage::TimeSignature(top as u8, bottom, 24, 8)),
         meta(MetaMessage::EndOfTrack),
     ]);
-    smf.tracks.push(track(&score.melody, 0));
+    let player: Vec<Note> = score.steps.iter().flat_map(|s| s.notes.iter().copied()).collect();
+    smf.tracks.push(track(&player, 0));
     smf.tracks.push(track(&score.accompaniment, 1));
     let mut bytes = Vec::new();
     smf.write_std(&mut bytes)?;

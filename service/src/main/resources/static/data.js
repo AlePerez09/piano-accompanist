@@ -44,3 +44,8 @@ async function request(url, options) {
   }
   return response;
 }
+
+/** The teacher's link needs a page on the web, which only the online version has. */
+export function reportLink() {
+  return undefined;
+}

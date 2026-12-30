@@ -6,10 +6,29 @@ pub struct Note {
     pub pitch: u8,
 }
 
-/// A single-line melody for the player, plus the notes the computer plays.
+/// Notes the player strikes together: one note, a chord, or both hands at once.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Step {
+    pub beat: f64,
+    /// Lowest first, with no pitch twice.
+    pub notes: Vec<Note>,
+}
+
+impl Step {
+    /// A set with one bit for each pitch.
+    pub fn pitches(&self) -> u128 {
+        self.notes.iter().fold(0, |set, n| set | 1 << n.pitch)
+    }
+
+    pub fn beats(&self) -> f64 {
+        self.notes.iter().map(|n| n.beats).fold(0.0, f64::max)
+    }
+}
+
+/// What the player plays, step by step, and what the computer plays.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Score {
-    pub melody: Vec<Note>,
+    pub steps: Vec<Step>,
     pub accompaniment: Vec<Note>,
     pub beats_per_bar: f64,
     /// Written tempo, used until the player establishes their own.
@@ -17,8 +36,8 @@ pub struct Score {
 }
 
 impl Score {
-    pub fn starts_bar(&self, note: usize) -> bool {
-        let r = self.melody[note].beat.rem_euclid(self.beats_per_bar);
+    pub fn starts_bar(&self, step: usize) -> bool {
+        let r = self.steps[step].beat.rem_euclid(self.beats_per_bar);
         r < 1e-3 || self.beats_per_bar - r < 1e-3
     }
 
@@ -36,7 +55,7 @@ impl Score {
             (62, 1.), (64, 0.5), (65, 0.5), (64, 1.), (62, 1.),
             (60, 1.), (62, 1.), (55, 2.),
         ];
-        let mut melody = Vec::new();
+        let mut steps = Vec::new();
         let mut beat = 0.0;
         for &(pitch, beats) in OPENING
             .iter().chain(&HALF_CLOSE)
@@ -44,7 +63,7 @@ impl Score {
             .chain(&MIDDLE)
             .chain(&OPENING).chain(&FULL_CLOSE)
         {
-            melody.push(Note { beat, beats, pitch });
+            steps.push(Step { beat, notes: vec![Note { beat, beats, pitch }] });
             beat += beats;
         }
 
@@ -62,6 +81,6 @@ impl Score {
                 accompaniment.push(Note { beat: beat + 1.0, beats: 0.8, pitch });
             }
         }
-        Score { melody, accompaniment, beats_per_bar: 4.0, seconds_per_beat: 0.5 }
+        Score { steps, accompaniment, beats_per_bar: 4.0, seconds_per_beat: 0.5 }
     }
 }

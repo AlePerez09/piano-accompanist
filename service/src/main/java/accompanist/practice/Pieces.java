@@ -48,10 +48,10 @@ public class Pieces {
                 .optional();
     }
 
-    public Optional<Melody> melody(String id) {
+    public Optional<PlayerPart> part(String id) {
         return midi(id).map(midi -> {
             try {
-                return Melody.read(new ByteArrayInputStream(midi));
+                return PlayerPart.read(new ByteArrayInputStream(midi));
             } catch (IOException e) {
                 throw new IllegalStateException("Piece " + id + " was stored but cannot be read", e);
             }

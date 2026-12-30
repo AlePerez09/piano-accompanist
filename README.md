@@ -35,9 +35,15 @@ java -jar service/target/accompanist.jar
 Then open <http://localhost:8080>. Your pieces and practice history are saved in
 `data/`, inside the folder you start it from.
 
-**Add a MIDI file** loads your own music. You pick a part and play its top line; the
-computer plays everything else, including the rest of that part's chords. Drums are
-left out, and only the first time signature is used for bar numbers.
+## What you can do
+
+- **Play your own music.** Add a MIDI file and tick the parts you will play: one hand,
+  or both. Play every note, or just the top line. The computer plays the rest.
+- **Repeat some bars.** Choose them yourself, or use the buttons the coach suggests.
+- **Share with a teacher.** The online version makes a link to a read-only report. The
+  report is inside the link itself, so nothing is stored on a server.
+
+Drums are left out, and only the first time signature is used for bar numbers.
 
 To measure the engine or hear it without the app:
 
@@ -61,8 +67,9 @@ in a Spring Boot service. The online version has no server: [TeaVM](https://teav
 compiles the same Java coach to JavaScript, so there is only one copy of its rules.
 
 - **Follower** (`engine/src/follower.rs`): a hidden Markov model holds a
-  probability for every score position and updates all of them on each key press,
-  in time proportional to the length of the score. It weighs pitch, timing, and how
+  probability for every step of the score, where a step is a note or a chord. Each key
+  press updates them all, in time proportional to the length of the score. It remembers
+  which notes of a chord have been heard, so they can arrive in any order. It weighs pitch, timing, and how
   people move through music: usually to the next note, sometimes to a nearby barline.
 - **Accompanist** (`engine/src/accompanist.rs`): learns the player's tempo,
   predicts when the next beat will land, and waits if the player stops.
@@ -83,24 +90,25 @@ steady                  100.0%       10 ms     33 ms     0.0%         629 ms
 expressive rubato       100.0%       10 ms     85 ms     0.0%         651 ms
 speeding up 40%         100.0%       10 ms     26 ms     0.0%        1082 ms
 stops for 2 seconds     100.0%       10 ms     32 ms     1.6%         713 ms
-15% mistakes             97.3%       10 ms     48 ms     3.9%         632 ms
-skips a bar              95.0%       10 ms     35 ms     4.9%        1346 ms
-repeats two bars         97.1%       10 ms     31 ms     2.7%         810 ms
-everything at once       90.6%       10 ms     82 ms    10.8%        1312 ms
+15% mistakes             96.9%       10 ms     48 ms     4.3%         632 ms
+skips a bar              95.3%       10 ms     35 ms     4.7%        1346 ms
+repeats two bars         97.1%       10 ms     30 ms     2.7%         810 ms
+everything at once       90.5%       10 ms     83 ms    10.9%        1312 ms
 
-compute per key press: median 3.2 us, p99 6.1 us (62 notes in score)
+compute per key press: median 4.4 us, p99 7.9 us (62 steps in score, 200 runs)
 ```
 
-On real piano files (not included here), using the top line of the first part:
+On complete piano pieces (files not included here), playing every note with both hands:
 
-| Piece | Steady | 15% mistakes | Everything at once |
-|---|---|---|---|
-| Bach, Prelude in C minor, BWV 847 | 100% | 98.1% | 96.9% |
-| Debussy, Clair de lune | 100% | 98.5% | 98.0% |
-| Debussy, Children's Corner no. 1 | 100% | 98.9% | 97.8% |
+| Piece | Steps | Steady | 15% mistakes | Everything at once |
+|---|---|---|---|---|
+| Debussy, Clair de lune | 794 | 100% | 98.3% | 98.8% |
+| Debussy, Children's Corner no. 1 | 1034 | 100% | 98.5% | 98.2% |
+| Joplin, The Entertainer | 975 | 100% | 96.3% | 96.7% |
 
-These score higher than "Ode to Joy" because each skip or repeat costs a few notes,
-and longer pieces spread that cost over more notes.
+Each key press took a median of 0.05 to 0.06 ms to process on a cloud machine. Long
+pieces score higher than "Ode to Joy" because each skip or repeat costs only a few
+notes. They use 20 to 25 performances per scenario instead of 200.
 
 The simulator shares some assumptions with the follower, and the engine was tuned
 on these scenarios, so expect lower numbers with real players.
@@ -108,5 +116,4 @@ on these scenarios, so expect lower numbers with real players.
 ## Next
 
 1. Test with real pianists and a real MIDI piano
-2. Following chords and two-handed parts, not just the top line
-3. Microphone input
+2. Microphone input

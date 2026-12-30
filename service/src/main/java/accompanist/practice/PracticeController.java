@@ -32,10 +32,13 @@ public class PracticeController {
     public record Recording(List<Press> presses) {}
 
     public record SessionSummary(long id, Instant playedAt, int right, int wrong, int missed, int extra,
-                                 double accuracy, double drift) {}
+                                 double accuracy, double drift, int firstBar, int lastBar) {}
 
-    /** @param focus bars to practise next, most urgent first */
-    public record Progress(List<SessionSummary> sessions, List<Bar> focus) {}
+    /**
+     * @param focus bars to practise next, most urgent first
+     * @param bars  every bar played in recent sessions
+     */
+    public record Progress(List<SessionSummary> sessions, List<Bar> focus, List<Bar> bars) {}
 
     private final Pieces pieces;
     private final Sessions sessions;
@@ -50,7 +53,7 @@ public class PracticeController {
         return pieces.all();
     }
 
-    /** Expects a file prepared by the engine, with the melody as its first part. */
+    /** Expects a file prepared by the engine, with the player's notes as its first part. */
     @PostMapping(consumes = "audio/midi")
     @ResponseStatus(HttpStatus.CREATED)
     Piece add(@RequestParam String title, @RequestBody byte[] midi) {
@@ -62,8 +65,8 @@ public class PracticeController {
             throw invalid("The file is larger than 2 MB");
         }
         try {
-            if (!Melody.read(new ByteArrayInputStream(midi)).isPlayable()) {
-                throw invalid("The melody must be at least two notes, played one at a time");
+            if (PlayerPart.read(new ByteArrayInputStream(midi)).steps().size() < 2) {
+                throw invalid("The part you play needs at least two notes, one after the other");
             }
         } catch (IOException e) {
             throw invalid("This is not a readable MIDI file");
@@ -86,35 +89,36 @@ public class PracticeController {
 
     @GetMapping("/{id}/progress")
     Progress progress(@PathVariable String id) {
-        var melody = melody(id);
+        var part = part(id);
         var recent = sessions.recent(id, HISTORY);
-        List<Review> reviews = recent.stream().map(s -> Coach.review(melody, s.presses())).toList();
+        List<Review> reviews = recent.stream().map(s -> Coach.review(part, s.presses())).toList();
         var summaries = new ArrayList<SessionSummary>();
         for (int i = 0; i < recent.size(); i++) {
             var r = reviews.get(i);
             summaries.add(new SessionSummary(recent.get(i).id(), recent.get(i).playedAt(),
-                    r.right(), r.wrong(), r.missed(), r.extra(), r.accuracy(), r.drift()));
+                    r.right(), r.wrong(), r.missed(), r.extra(), r.accuracy(), r.drift(),
+                    r.firstBar(), r.lastBar()));
         }
-        return new Progress(summaries, Coach.focus(reviews));
+        return new Progress(summaries, Coach.focus(reviews), Coach.bars(reviews));
     }
 
     @PostMapping("/{id}/sessions")
     @ResponseStatus(HttpStatus.CREATED)
     Progress save(@PathVariable String id, @RequestBody Recording recording) {
-        check(melody(id), recording.presses());
+        check(part(id), recording.presses());
         sessions.save(id, Instant.now(), recording.presses());
         return progress(id);
     }
 
-    private Melody melody(String id) {
-        return pieces.melody(id).orElseThrow(() -> notFound(id));
+    private PlayerPart part(String id) {
+        return pieces.part(id).orElseThrow(() -> notFound(id));
     }
 
     private static ResponseStatusException notFound(String id) {
         return new ResponseStatusException(HttpStatus.NOT_FOUND, "There is no piece " + id);
     }
 
-    private static void check(Melody melody, List<Press> presses) {
+    private static void check(PlayerPart part, List<Press> presses) {
         if (presses == null || presses.isEmpty() || presses.size() > MAX_PRESSES) {
             throw invalid("A session needs between 1 and " + MAX_PRESSES + " key presses");
         }
@@ -127,7 +131,7 @@ public class PracticeController {
                 throw invalid("Key presses must be in time order");
             }
             int lowest = press.movement() == Movement.STAYED ? -1 : 0;
-            if (press.position() < lowest || press.position() >= melody.notes().size()) {
+            if (press.position() < lowest || press.position() >= part.steps().size()) {
                 throw invalid("Position " + press.position() + " is outside the piece");
             }
             last = press.time();

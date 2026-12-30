@@ -7,7 +7,7 @@ pub struct Played {
     pub time: f64,
     pub seconds: f64,
     pub pitch: u8,
-    /// The melody note the player meant, or None for an accidental extra key.
+    /// The step the player meant, or None for an accidental extra key.
     pub truth: Option<usize>,
 }
 
@@ -53,12 +53,12 @@ pub const SCENARIOS: [(&str, Style); 8] = {
 /// Too short a piece leaves no room to skip and repeat bars.
 const MIN_BARS: usize = 8;
 
-/// Returns None if the melody covers fewer than eight bars.
+/// Returns None if the player's part covers fewer than eight bars.
 pub fn perform(score: &Score, style: &Style, seed: u64) -> Option<Vec<Played>> {
     let mut rng = Rng(seed);
-    let n = score.melody.len();
-    let bar = |i: usize| (score.melody[i].beat / score.beats_per_bar + 1e-6).floor() as i64;
-    // The first melody note in each bar that has one.
+    let n = score.steps.len();
+    let bar = |i: usize| (score.steps[i].beat / score.beats_per_bar + 1e-6).floor() as i64;
+    // The first step in each bar that has one.
     let bar_starts: Vec<usize> = (0..n).filter(|&i| i == 0 || bar(i) != bar(i - 1)).collect();
     let bars = bar_starts.len();
     if bars < MIN_BARS {
@@ -88,17 +88,22 @@ pub fn perform(score: &Score, style: &Style, seed: u64) -> Option<Vec<Played>> {
         if pause_at == Some(i) {
             clock += 2.0;
         }
-        let note = score.melody[index];
+        let step = &score.steps[index];
         let progress = i as f64 / order.len() as f64;
         let wave = 1.0 + style.rubato * (phase + progress * 4.0 * std::f64::consts::TAU).sin();
-        // Up to the next note, so rests are counted too.
-        let beats = score.melody.get(index + 1).map_or(note.beats, |next| next.beat - note.beat);
+        // Up to the next step, so rests are counted too.
+        let beats = score.steps.get(index + 1).map_or(step.beats(), |next| next.beat - step.beat);
         let gap = beats * base * wave / (1.0 + style.acceleration * progress);
-        if rng.unit() >= style.missed {
-            let earliest = played.last().map_or(0.0, |p| p.time + 0.02);
+        let earliest = played.last().map_or(0.0, |p| p.time + 0.02);
+        let first = played.len();
+        for note in &step.notes {
+            if rng.unit() < style.missed {
+                continue;
+            }
             let pitch = if rng.unit() < style.wrong { rng.neighbour(note.pitch) } else { note.pitch };
             let time = (clock + rng.normal() * style.jitter).max(earliest);
-            played.push(Played { time, seconds: gap * 0.9 * (note.beats / beats).min(1.0), pitch, truth: Some(index) });
+            let seconds = gap * 0.9 * (note.beats / beats).min(1.0);
+            played.push(Played { time, seconds, pitch, truth: Some(index) });
             if rng.unit() < style.extra {
                 played.push(Played {
                     time: time + gap * (0.2 + 0.5 * rng.unit()),
@@ -108,6 +113,7 @@ pub fn perform(score: &Score, style: &Style, seed: u64) -> Option<Vec<Played>> {
                 });
             }
         }
+        played[first..].sort_by(|a, b| a.time.total_cmp(&b.time));
         clock += gap;
     }
     Some(played)

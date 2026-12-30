@@ -30,6 +30,15 @@
     <canvas id="roll" aria-label="Scrolling score with your notes marked"></canvas>
     <div id="keys" aria-label="Piano keys"></div>
     <p id="octave"></p>
+    <fieldset class="controls">
+      <legend>Practice</legend>
+      <label><input type="radio" name="bars" id="whole" checked> the whole piece</label>
+      <label><input type="radio" name="bars" id="some"> bars</label>
+      <input type="number" id="first-bar" min="1" aria-label="First bar to repeat">
+      <span>to</span>
+      <input type="number" id="last-bar" min="1" aria-label="Last bar to repeat">
+      <span>on repeat</span>
+    </fieldset>
     <div class="controls">
       <button id="play" class="primary" disabled>Start playing</button>
       <label class="simulated">or watch a simulated player
@@ -52,9 +61,10 @@
   <section aria-labelledby="practice-heading">
     <h2 id="practice-heading">Your practice</h2>
     <p id="advice"></p>
+    <div class="controls"><span id="focus" class="controls"></span><button id="share" hidden>Share with a teacher</button></div>
     <div class="scroll">
       <table id="history" hidden>
-        <thead><tr><th>Played</th><th>Right notes</th><th>Wrong</th><th>Missed</th><th>Extra</th><th>Tempo drift</th></tr></thead>
+        <thead><tr><th>Played</th><th>Bars</th><th>Right notes</th><th>Wrong</th><th>Missed</th><th>Extra</th><th>Tempo drift</th></tr></thead>
         <tbody></tbody>
       </table>
     </div>
@@ -64,7 +74,15 @@
   <form id="import-form">
     <h2 id="import-heading">Add a piece</h2>
     <label>Title <input id="import-title" required maxlength="100" autocomplete="off"></label>
-    <label>Part you will play <select id="import-part"></select></label>
+    <fieldset>
+      <legend>Parts you will play. For both hands, tick both.</legend>
+      <div id="import-parts"></div>
+    </fieldset>
+    <fieldset>
+      <legend>How much of them</legend>
+      <label><input type="radio" name="take" id="import-all" checked> Every note, with chords</label>
+      <label><input type="radio" name="take" id="import-top"> Just the top line, one note at a time</label>
+    </fieldset>
     <p id="import-summary"></p>
     <p id="import-error" class="error" role="alert"></p>
     <div class="controls">
@@ -72,6 +90,17 @@
       <button id="import-cancel" type="button">Cancel</button>
     </div>
   </form>
+</dialog>
+<dialog id="share-dialog" aria-labelledby="share-heading">
+  <h2 id="share-heading">Share with a teacher</h2>
+  <p id="share-about"></p>
+  <label>Your name (optional) <input id="share-name" maxlength="60" autocomplete="name"></label>
+  <p id="share-status" role="status"></p>
+  <div class="controls">
+    <button id="share-send" class="primary">Share</button>
+    <button id="share-copy">Copy</button>
+    <button id="share-close">Close</button>
+  </div>
 </dialog>
 <script type="module" src="app.js"></script>
 </body>

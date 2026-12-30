@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Practice report</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1 id="title">Loading…</h1>
+  <p id="about"></p>
+</header>
+<main id="content" hidden>
+  <p id="advice"></p>
+  <h2>Bar by bar</h2>
+  <p>Totals from up to five recent sessions.</p>
+  <ol id="bar-map"></ol>
+  <h2>Sessions</h2>
+  <div class="scroll">
+    <table id="history">
+      <thead><tr><th>Played</th><th>Bars</th><th>Right notes</th><th>Wrong</th><th>Missed</th><th>Extra</th><th>Tempo drift</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+  <p>Tempo drift is how far the timing typically strays from the player's own average speed.</p>
+</main>
+<script type="module" src="report.js"></script>
+</body>
+</html>

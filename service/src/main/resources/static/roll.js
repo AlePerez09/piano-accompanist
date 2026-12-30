@@ -1,20 +1,24 @@
 // Draws the score scrolling past a fixed line that marks the player's place.
 const PIXELS_PER_BEAT = 64;
 
-export function createRoll(canvas, { melody, accompaniment, beatsPerBar }) {
+export function createRoll(canvas, { steps, accompaniment, beatsPerBar }) {
   const css = getComputedStyle(document.documentElement);
   const colour = (name) => css.getPropertyValue(`--${name}`).trim();
   const colours = Object.fromEntries(
-    ["ink", "muted", "line", "right", "wrong", "computer"].map((name) => [name, colour(name)]));
-  const pitches = [...melody, ...accompaniment].map((n) => n.pitch);
+    ["ink", "muted", "line", "right", "wrong", "computer", "chosen"].map((name) => [name, colour(name)]));
+  const player = steps.flatMap((step) => step.notes);
+  const pitches = [...player, ...accompaniment].map((n) => n.pitch);
   const low = Math.min(...pitches) - 2;
   const high = Math.max(...pitches) + 2;
-  const end = Math.max(...melody.map((n) => n.beat + n.beats));
+  const end = Math.max(...steps.map((s) => s.beat + s.beats));
   const draw = canvas.getContext("2d");
-  let view = melody[0].beat;
+  let view = steps[0].beat;
 
-  /** marks: note index -> "right" | "wrong"; slips: [{beat, pitch}] for other wrong keys. */
-  return function render({ beat, marks, slips }) {
+  /**
+   * marks: note -> "right" | "wrong"; slips: [{beat, pitch}] for other wrong keys;
+   * bars: [first, last] if only some are being practised.
+   */
+  return function render({ beat, marks, slips, bars }) {
     const scale = devicePixelRatio;
     const width = canvas.clientWidth;
     const height = canvas.clientHeight;
@@ -42,6 +46,11 @@ export function createRoll(canvas, { melody, accompaniment, beatsPerBar }) {
       draw.fill();
     };
 
+    if (bars) {
+      draw.fillStyle = colours.chosen;
+      const from = x((bars[0] - 1) * beatsPerBar) - 2;
+      draw.fillRect(from, 0, (bars[1] - bars[0] + 1) * beatsPerBar * PIXELS_PER_BEAT, height);
+    }
     draw.font = "13px system-ui, sans-serif";
     for (let b = 0; b <= end; b += beatsPerBar) {
       draw.fillStyle = colours.line;
@@ -50,7 +59,7 @@ export function createRoll(canvas, { melody, accompaniment, beatsPerBar }) {
       if (b < end) draw.fillText(b / beatsPerBar + 1, x(b) + 4, 17);
     }
     for (const note of accompaniment) bar(note, colours.computer);
-    melody.forEach((note, i) => bar(note, colours[marks.get(i)] ?? colours.ink));
+    for (const note of player) bar(note, colours[marks.get(note)] ?? colours.ink);
     draw.strokeStyle = colours.wrong;
     draw.lineWidth = 2;
     for (const slip of slips) {

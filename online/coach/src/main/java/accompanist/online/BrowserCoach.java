@@ -3,7 +3,7 @@ package accompanist.online;
 import accompanist.practice.Coach;
 import accompanist.practice.Coach.Bar;
 import accompanist.practice.Coach.Review;
-import accompanist.practice.Melody;
+import accompanist.practice.PlayerPart;
 import accompanist.practice.Press;
 import accompanist.practice.Press.Movement;
 import java.util.ArrayList;
@@ -23,25 +23,24 @@ public final class BrowserCoach {
      *
      * @param presses time, pitch, position and movement number of each key press, latest session first
      * @param counts  how many key presses each session has
-     * @return JSON with a review of each session, and the bars to focus on
+     * @return JSON with a review of each session, the bars to focus on, and totals for every bar
      */
     @JSExport
     public static String reviewSessions(double[] beats, int[] pitches, double beatsPerBar, double[] presses, int[] counts) {
-        var notes = new ArrayList<Melody.Note>();
+        var notes = new ArrayList<PlayerPart.Note>();
         for (int i = 0; i < beats.length; i++) {
-            notes.add(new Melody.Note(beats[i], pitches[i]));
+            notes.add(new PlayerPart.Note(beats[i], pitches[i]));
         }
-        var melody = new Melody(notes, beatsPerBar);
+        var part = PlayerPart.of(notes, beatsPerBar);
         var reviews = new ArrayList<Review>();
         int from = 0;
         for (int count : counts) {
             int to = from + count * VALUES_PER_PRESS;
-            reviews.add(Coach.review(melody, presses(Arrays.copyOfRange(presses, from, to))));
+            reviews.add(Coach.review(part, presses(Arrays.copyOfRange(presses, from, to))));
             from = to;
         }
         return "{\"reviews\":[" + reviews.stream().map(BrowserCoach::json).collect(Collectors.joining(","))
-                + "],\"focus\":[" + Coach.focus(reviews).stream().map(BrowserCoach::json).collect(Collectors.joining(","))
-                + "]}";
+                + "],\"focus\":" + json(Coach.focus(reviews)) + ",\"bars\":" + json(Coach.bars(reviews)) + "}";
     }
 
     private static List<Press> presses(double[] values) {
@@ -56,7 +55,12 @@ public final class BrowserCoach {
     // Every value is a finite number, so nothing needs escaping.
     private static String json(Review r) {
         return "{\"right\":" + r.right() + ",\"wrong\":" + r.wrong() + ",\"missed\":" + r.missed()
-                + ",\"extra\":" + r.extra() + ",\"accuracy\":" + r.accuracy() + ",\"drift\":" + r.drift() + "}";
+                + ",\"extra\":" + r.extra() + ",\"accuracy\":" + r.accuracy() + ",\"drift\":" + r.drift()
+                + ",\"firstBar\":" + r.firstBar() + ",\"lastBar\":" + r.lastBar() + "}";
+    }
+
+    private static String json(List<Bar> bars) {
+        return "[" + bars.stream().map(BrowserCoach::json).collect(Collectors.joining(",")) + "]";
     }
 
     private static String json(Bar b) {

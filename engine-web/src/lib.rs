@@ -6,8 +6,8 @@
 
 use accompanist::accompanist::Accompanist;
 use accompanist::follower::Movement;
-use accompanist::midi;
-use accompanist::score::{Note, Score};
+use accompanist::midi::{self, Take};
+use accompanist::score::Score;
 use accompanist::simulator::{perform, SCENARIOS};
 use std::cell::RefCell;
 
@@ -17,6 +17,7 @@ struct App {
     output: Vec<f64>,
     bytes: Vec<u8>,
     names: Vec<String>,
+    chosen: Vec<usize>,
     error: String,
     score: Option<Score>,
     accompanist: Option<Accompanist>,
@@ -88,8 +89,8 @@ pub extern "C" fn error() -> usize {
     })
 }
 
-/// Writes the loaded score as a MIDI file with the melody first, so nothing else
-/// has to work out which notes are the melody. Returns its length, or 0 on failure.
+/// Writes the loaded score as a MIDI file with the player's notes first, so nothing
+/// else has to work out which notes are theirs. Returns its length, or 0 on failure.
 #[no_mangle]
 pub extern "C" fn save() -> usize {
     with(|app| {
@@ -105,13 +106,21 @@ pub extern "C" fn save() -> usize {
     })
 }
 
-/// Loads the MIDI file in the input buffer, with the player taking the top line
-/// of `part`. Returns 1 on success.
+/// Adds a part to those the player will take when `load` is next called.
 #[no_mangle]
-pub extern "C" fn load(part: usize) -> i32 {
+pub extern "C" fn choose(part: usize) {
+    with(|app| app.chosen.push(part));
+}
+
+/// Loads the MIDI file in the input buffer, with the player taking every note of
+/// the chosen parts, or only their top line. Returns 1 on success.
+#[no_mangle]
+pub extern "C" fn load(top_line: i32) -> i32 {
     with(|app| {
+        let chosen = std::mem::take(&mut app.chosen);
+        let take = if top_line != 0 { Take::TopLine } else { Take::EveryNote };
         app.accompanist = None;
-        app.score = match midi::load(&app.input, part) {
+        app.score = match midi::load(&app.input, &chosen, take) {
             Ok(score) => Some(score),
             Err(error) => {
                 app.error = error.to_string();
@@ -127,32 +136,47 @@ pub extern "C" fn beats_per_bar() -> f64 {
     with(|app| app.score.as_ref().map_or(4.0, |s| s.beats_per_bar))
 }
 
-/// Rows of beat, length in beats, pitch.
+/// The player's notes. Rows of beat, length in beats, pitch, step.
 #[no_mangle]
-pub extern "C" fn melody() -> usize {
-    with(|app| write_notes(app, |s| &s.melody))
+pub extern "C" fn player() -> usize {
+    with(|app| {
+        let Some(score) = &app.score else { return 0 };
+        app.output = score
+            .steps
+            .iter()
+            .enumerate()
+            .flat_map(|(i, step)| step.notes.iter().map(move |n| [n.beat, n.beats, n.pitch.into(), i as f64]))
+            .flatten()
+            .collect();
+        app.output.len() / 4
+    })
 }
 
+/// The computer's notes. Rows of beat, length in beats, pitch.
 #[no_mangle]
 pub extern "C" fn accompaniment() -> usize {
-    with(|app| write_notes(app, |s| &s.accompaniment))
+    with(|app| {
+        let Some(score) = &app.score else { return 0 };
+        app.output = score.accompaniment.iter().flat_map(|n| [n.beat, n.beats, n.pitch.into()]).collect();
+        score.accompaniment.len()
+    })
 }
 
-fn write_notes(app: &mut App, part: impl Fn(&Score) -> &Vec<Note>) -> usize {
-    let Some(score) = &app.score else { return 0 };
-    let notes = part(score);
-    app.output = notes.iter().flat_map(|n| [n.beat, n.beats, n.pitch.into()]).collect();
-    notes.len()
-}
-
-/// Begins a new performance from the top.
+/// Begins a new performance of the whole piece, or repeats bars `first` to `last`
+/// if `first` is not 0. Returns 0 if the player has no notes there.
 #[no_mangle]
-pub extern "C" fn start() {
-    with(|app| app.accompanist = app.score.clone().map(Accompanist::new));
+pub extern "C" fn start(first: usize, last: usize) -> i32 {
+    with(|app| {
+        app.accompanist = app.score.clone().and_then(|score| match first {
+            0 => Some(Accompanist::new(score)),
+            _ => Accompanist::repeating(score, first, last),
+        });
+        app.accompanist.is_some().into()
+    })
 }
 
 /// Handles a key press. One row: position (-1 before the first note),
-/// movement (0 stayed, 1 advanced, 2 jumped), confidence, seconds per beat.
+/// movement (0 stayed, 1 advanced, 2 jumped, 3 completed), confidence, seconds per beat.
 #[no_mangle]
 pub extern "C" fn press(pitch: u8, time: f64) -> usize {
     with(|app| {
@@ -162,6 +186,7 @@ pub extern "C" fn press(pitch: u8, time: f64) -> usize {
             Movement::Stayed => 0.0,
             Movement::Advanced => 1.0,
             Movement::Jumped => 2.0,
+            Movement::Completed => 3.0,
         };
         app.output = vec![
             update.position.map_or(-1.0, |p| p as f64),

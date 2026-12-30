@@ -1,6 +1,6 @@
 :root {
   --ink: #1d2733; --muted: #5b6875; --line: #d3dae1; --page: #f3f6f8; --panel: #fff;
-  --right: #14795f; --wrong: #c2372e; --computer: #c3cfda; --accent: #1f4e79;
+  --right: #14795f; --wrong: #c2372e; --computer: #c3cfda; --accent: #1f4e79; --chosen: #fdf3dc;
   color-scheme: light;
 }
 * { box-sizing: border-box; }
@@ -33,8 +33,8 @@ p:empty { display: none; }
 dialog { width: min(460px, calc(100vw - 32px)); padding: 24px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); }
 dialog::backdrop { background: rgb(29 39 51 / .45); }
 dialog h2 { margin: 0 0 12px; }
-dialog form > label { display: grid; gap: 4px; margin: 12px 0; }
-dialog input, dialog select { width: 100%; font: inherit; padding: 8px; border: 1px solid var(--line); border-radius: 6px; color: var(--ink); background: var(--panel); }
+dialog form > label, #share-dialog > label { display: grid; gap: 4px; margin: 12px 0; }
+dialog input:not([type]) { width: 100%; font: inherit; padding: 8px; border: 1px solid var(--line); border-radius: 6px; color: var(--ink); background: var(--panel); }
 .scroll { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; margin: 12px 0 48px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 th, td { padding: 8px 12px 8px 0; text-align: right; border-bottom: 1px solid var(--line); }
@@ -56,3 +56,20 @@ th:first-child, td:first-child { text-align: left; }
   #keys { height: 34vh; min-height: 90px; }
   header .controls { margin: 6px 0; }
 }
+
+fieldset { border: 0; margin: 12px 0; padding: 0; min-width: 0; }
+fieldset.controls { display: flex; margin: 16px 0 4px; }
+legend { padding: 0; float: left; margin-right: 12px; }
+dialog legend { float: none; margin-bottom: 4px; }
+dialog fieldset label { display: block; padding: 4px 0; }
+#import-parts { max-height: 200px; overflow-y: auto; }
+input[type=number] { width: 72px; font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; color: var(--ink); background: var(--panel); }
+#focus { margin: 0; }
+#focus:empty { display: none; }
+
+/* The teacher's report. */
+#bar-map { list-style: none; margin: 12px 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 6px; }
+#bar-map li { padding: 8px 10px; border-radius: 6px; background: #dcefe8; border-left: 4px solid var(--right); font-size: 14px; }
+#bar-map li.some { background: #fdf3dc; border-color: #b7791f; }
+#bar-map li.many { background: #f9e1df; border-color: var(--wrong); }
+#bar-map strong { display: block; font-size: 16px; }

@@ -1,5 +1,6 @@
-import { addPiece, listPieces, loadMidi, loadProgress, removePiece, saveSession } from "./data.js";
+import { addPiece, listPieces, loadMidi, loadProgress, removePiece, reportLink, saveSession } from "./data.js";
 import { importMidi, loadEngine } from "./engine.js";
+import { barRange, count, describe, fillHistory } from "./review.js";
 import { createRoll } from "./roll.js";
 import { outputDelay, playComputer, playPlayer, startSound } from "./sound.js";
 
@@ -15,7 +16,7 @@ const LABELS = { Semicolon: ";", Quote: "'" };
 const LOWEST_G = 7;
 const HIGHEST_G = 103;
 
-let pieces, piece, engine, render, session;
+let pieces, piece, engine, render, session, progress;
 let firstKey = 55; // The pitch played by the A key.
 
 async function main() {
@@ -38,7 +39,7 @@ async function openPiece(id) {
   $("error").textContent = "";
   setStatus("Loading");
   try {
-    const progress = await loadProgress(id);
+    const loaded = await loadProgress(id);
     engine = await loadEngine(await loadMidi(id));
     piece = pieces.find((p) => p.id === id);
     session = undefined;
@@ -51,7 +52,11 @@ async function openPiece(id) {
     firstKey = bestOctave();
     buildKeys();
     hint(0);
-    showProgress(progress);
+    $("whole").checked = true;
+    const lastBar = barOf(engine.steps.length - 1);
+    for (const input of [$("first-bar"), $("last-bar")]) input.max = lastBar;
+    [$("first-bar").value, $("last-bar").value] = [1, Math.min(4, lastBar)];
+    showProgress(loaded);
     setStatus("Ready when you are");
   } catch (error) {
     setStatus("Could not open this piece");
@@ -64,7 +69,7 @@ async function openPiece(id) {
 
 /** Stops the piece changing during a performance, or anything starting during a load. */
 function lock(locked, playing = false) {
-  for (const id of ["piece", "add", "remove", "demo"]) $(id).disabled = locked;
+  for (const id of ["piece", "add", "remove", "demo", "share", "whole", "some", "first-bar", "last-bar"]) $(id).disabled = locked;
   $("play").disabled = (locked && !playing) || !piece;
 }
 
@@ -98,34 +103,39 @@ $("file").addEventListener("change", async (event) => {
     return;
   }
   const { parts } = incoming.source;
-  $("import-part").replaceChildren(...parts.map((p, i) =>
-    new Option(`${p.name} (${p.notes} ${p.notes === 1 ? "note" : "notes"})`, i)));
   // The melody is usually the highest part, ignoring those that barely play.
   const busiest = Math.max(...parts.map((p) => p.notes));
-  const likely = parts.filter((p) => p.notes >= busiest / 4);
-  $("import-part").value = parts.indexOf(likely.reduce((a, b) => (b.averagePitch > a.averagePitch ? b : a)));
+  const likely = parts.filter((p) => p.notes >= busiest / 4)
+    .reduce((a, b) => (b.averagePitch > a.averagePitch ? b : a));
+  $("import-parts").replaceChildren(...parts.map((p, i) => {
+    const label = document.createElement("label");
+    const box = Object.assign(document.createElement("input"), { type: "checkbox", value: i, checked: p === likely });
+    label.append(box, ` ${p.name} (${count(p.notes, "note")})`);
+    return label;
+  }));
+  $("import-all").checked = true;
   $("import-title").value = file.name.replace(/\.midi?$/i, "").replace(/[_-]+/g, " ").trim().slice(0, 100);
   $("import").showModal();
-  choosePart();
+  chooseParts();
 });
 
-function choosePart() {
+function chooseParts() {
   $("import-error").textContent = $("import-summary").textContent = "";
   incoming.chosen = undefined;
   try {
-    const { parts } = incoming.source;
-    const part = Number($("import-part").value);
-    incoming.chosen = incoming.source.choose(part);
-    const { notes } = incoming.chosen;
-    const total = parts.reduce((sum, p) => sum + p.notes, 0);
-    $("import-summary").textContent = `You play ${notes} notes and the computer plays the other ${total - notes}.`
-      + (notes < parts[part].notes ? " Where this part has chords or a lower line, you play the top notes." : "");
+    const chosen = [...$("import-parts").querySelectorAll(":checked")].map((box) => Number(box.value));
+    incoming.chosen = incoming.source.choose(chosen, $("import-top").checked);
+    const { notes, others } = incoming.chosen;
+    $("import-summary").textContent = others
+      ? `You play ${count(notes, "note")} and the computer plays ${others}.`
+      : "You play everything. The computer follows and reviews your playing, but has nothing to add.";
   } catch (error) {
     $("import-error").textContent = error.message;
   }
   $("import-add").disabled = !incoming.chosen;
 }
-$("import-part").addEventListener("change", choosePart);
+$("import-parts").addEventListener("change", chooseParts);
+for (const id of ["import-all", "import-top"]) $(id).addEventListener("change", chooseParts);
 $("import-cancel").addEventListener("click", () => $("import").close());
 
 $("import-form").addEventListener("submit", async (event) => {
@@ -145,19 +155,34 @@ $("import-form").addEventListener("submit", async (event) => {
 
 // --- Performing ---
 
+const barOf = (step) => Math.floor(engine.steps[step].beat / engine.beatsPerBar + 1e-6) + 1;
+
+/** The bars chosen for practice, or undefined for the whole piece. */
+function chosenBars() {
+  if ($("whole").checked) return undefined;
+  const bars = [$("first-bar"), $("last-bar")].map((input) => Math.round(Number(input.value)) || 1);
+  return bars.sort((a, b) => a - b);
+}
+
 function begin(script) {
   $("error").textContent = "";
+  const bars = script ? undefined : chosenBars();
+  if (!engine.start(bars)) {
+    $("error").textContent = "You have no notes to play in those bars. Choose some others.";
+    return;
+  }
+  const first = bars ? engine.steps.findIndex((_, i) => barOf(i) >= bars[0]) : 0;
   startSound();
   keepScreenOn();
-  engine.start();
   session = {
+    bars, first, // Where practice starts, as a step.
     script, // Key presses to simulate, or undefined when a person is playing.
     started: seconds(),
-    presses: [], marks: new Map(), slips: [],
+    presses: [], marks: new Map(), slips: [], heard: new Set(),
     position: -1, onset: 0, secondsPerBeat: 0.5,
     timer: setInterval(tick, 10),
   };
-  hint(0);
+  hint(first);
   $("play").textContent = script ? "Stop" : "Finish and save";
   lock(true, true);
   $("tempo").textContent = "";
@@ -241,39 +266,73 @@ function handle(pitch, time, audible) {
   s.presses.push({ time, pitch, position, movement });
   s.secondsPerBeat = secondsPerBeat;
 
+  const isInStep = position >= 0 && engine.steps[position].notes.some((n) => n.pitch === pitch);
   if (movement === "STAYED") {
     s.slips.push({ beat: beatAt(time), pitch });
     if (position >= 0) setStatus("Checking your place");
     return;
   }
+  if (movement === "COMPLETED") {
+    markHeard(position, pitch);
+    return;
+  }
   if (movement === "JUMPED") {
-    const beat = engine.melody[position].beat;
-    setStatus(`Found you in bar ${Math.floor(beat / engine.beatsPerBar) + 1}`);
-    for (const note of [...s.marks.keys()]) if (note >= position) s.marks.delete(note);
+    const { beat } = engine.steps[position];
+    setStatus(s.bars && position === s.first
+      ? `Playing ${barRange(...s.bars)}`
+      : `Found you in bar ${barOf(position)}`);
+    for (const note of [...s.marks.keys()]) if (note.beat >= beat) s.marks.delete(note);
     s.slips = s.slips.filter((slip) => slip.beat < beat);
     s.foundAt = time;
-  } else if (!(time < s.foundAt + 1.5)) {
-    setStatus("Following you");
+  } else {
+    // Notes left out of the steps just passed.
+    for (const step of engine.steps.slice(Math.max(0, s.position), position)) {
+      for (const note of step.notes) if (!s.marks.has(note)) s.marks.set(note, "wrong");
+    }
+    if (!(time < s.foundAt + 1.5)) setStatus("Following you");
   }
-  s.marks.set(position, engine.melody[position].pitch === pitch ? "right" : "wrong");
+  s.heard = new Set();
+  if (!isInStep) s.slips.push({ beat: engine.steps[position].beat, pitch });
   s.position = position;
-  hint(position + 1);
+  markHeard(position, pitch);
   s.onset = time;
   $("tempo").textContent = `${Math.round(60 / secondsPerBeat)} beats per minute`;
+}
+
+/** Marks a note of the current step as played, and hints at what comes next. */
+function markHeard(position, pitch) {
+  const { notes } = engine.steps[position];
+  const note = notes.find((n) => n.pitch === pitch);
+  if (note) {
+    session.heard.add(pitch);
+    session.marks.set(note, "right");
+  }
+  if (session.heard.size < notes.length && session.heard.size > 0) {
+    hint(position, session.heard);
+  } else {
+    const next = position + 1;
+    const again = session.bars && (next === engine.steps.length || barOf(next) > session.bars[1]);
+    hint(again ? session.first : next);
+  }
 }
 
 /** Where the music has got to: moving with the beat, but waiting at the next note. */
 function beatAt(time) {
   const { position, onset, secondsPerBeat } = session;
-  if (position < 0) return engine.melody[0].beat;
-  const note = engine.melody[position];
-  const next = engine.melody[position + 1]?.beat ?? note.beat + note.beats;
-  return Math.min(next, note.beat + (time - onset) / secondsPerBeat);
+  const step = engine.steps[position];
+  if (!step) return engine.steps[session.first].beat;
+  const next = engine.steps[position + 1]?.beat ?? step.beat + step.beats;
+  return Math.min(next, step.beat + (time - onset) / secondsPerBeat);
 }
 
 function frame() {
-  const beat = session ? beatAt(performing() ? seconds() - session.started : Infinity) : engine?.melody[0].beat;
-  render?.({ beat, marks: session?.marks ?? new Map(), slips: session?.slips ?? [] });
+  if (render) {
+    const bars = performing() ? session.bars : chosenBars();
+    const beat = performing() ? beatAt(seconds() - session.started)
+      : bars ? (bars[0] - 1) * engine.beatsPerBar
+      : session ? beatAt(Infinity) : engine.steps[0].beat;
+    render({ beat, bars, marks: session?.marks ?? new Map(), slips: session?.slips ?? [] });
+  }
   requestAnimationFrame(frame);
 }
 
@@ -286,17 +345,18 @@ function setStatus(text) {
 const touch = matchMedia("(pointer: coarse)");
 const isBlack = (pitch) => [1, 3, 6, 8, 10].includes(pitch % 12);
 
-/** The G to start the letter keys from so that they reach the most melody notes. */
+/** The G to start the letter keys from so that they reach the most notes. */
 function bestOctave() {
-  const reach = (g) => engine.melody.filter((n) => n.pitch >= g && n.pitch < g + KEYS.length).length;
+  const pitches = engine.steps.flatMap((step) => step.notes);
+  const reach = (g) => pitches.filter((n) => n.pitch >= g && n.pitch < g + KEYS.length).length;
   let best = 55;
   for (let g = LOWEST_G; g <= HIGHEST_G; g += 12) if (reach(g) > reach(best)) best = g;
   return best;
 }
 
 function buildKeys() {
-  // Everything in the melody and under the letter keys, ending on white keys.
-  const pitches = engine.melody.map((n) => n.pitch);
+  // Everything the player needs and under the letter keys, ending on white keys.
+  const pitches = engine.steps.flatMap((step) => step.notes.map((n) => n.pitch));
   let lowest = Math.max(0, Math.min(firstKey, ...pitches) - 2);
   let highest = Math.min(127, Math.max(firstKey + KEYS.length - 1, ...pitches) + 2);
   while (isBlack(lowest)) lowest--;
@@ -306,7 +366,7 @@ function buildKeys() {
   const width = 100 / whiteKeys;
   const board = document.createElement("div");
   board.style.width = `max(100%, ${whiteKeys * (touch.matches ? 44 : 22)}px)`;
-  const next = $("keys").querySelector(".next")?.dataset.pitch;
+  const next = [...$("keys").querySelectorAll(".next")].map((key) => key.dataset.pitch);
   $("keys").replaceChildren(board);
   let whites = 0;
   for (const pitch of range) {
@@ -319,7 +379,7 @@ function buildKeys() {
     key.style.width = `${black ? width * 0.62 : width}%`;
     key.style.left = `${black ? (whites - 0.31) * width : whites * width}%`;
     if (!black) whites++;
-    if (key.dataset.pitch === next) key.classList.add("next");
+    if (next.includes(key.dataset.pitch)) key.classList.add("next");
     board.append(key);
   }
   const reachable = pitches.every((p) => p >= firstKey && p < firstKey + KEYS.length);
@@ -336,13 +396,14 @@ $("keys").addEventListener("pointerdown", (event) => {
   flash(pitch);
 });
 
-/** Highlights the key for the given melody note. */
-function hint(note) {
-  $("keys").querySelector(".next")?.classList.remove("next");
-  const pitch = engine.melody[note]?.pitch;
-  const key = $("keys").querySelector(`[data-pitch="${pitch}"]`);
+/** Highlights the keys for a step, apart from those already played. */
+function hint(step, played = new Set()) {
+  for (const key of $("keys").querySelectorAll(".next")) key.classList.remove("next");
+  const pitches = (engine.steps[step]?.notes ?? []).map((n) => n.pitch).filter((p) => !played.has(p));
+  const keys = pitches.map((pitch) => $("keys").querySelector(`[data-pitch="${pitch}"]`)).filter(Boolean);
+  for (const key of keys) key.classList.add("next");
+  const key = keys.at(-1); // The highest, which usually has the tune.
   if (!key) return;
-  key.classList.add("next");
   // Bring keys near the edge of a small screen into view.
   const { scrollLeft, clientWidth } = $("keys");
   const left = key.offsetLeft - scrollLeft;
@@ -359,7 +420,7 @@ function flash(pitch) {
 
 addEventListener("keydown", (event) => {
   if (!engine || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
-  if (event.target.tagName === "SELECT" || $("import").open) return;
+  if (event.target.matches("select, input:not([type=radio], [type=checkbox])") || document.querySelector("dialog[open]")) return;
   const shift = { KeyZ: -12, KeyX: 12 }[event.code];
   if (shift) {
     const moved = firstKey + shift;
@@ -413,28 +474,81 @@ function onMidi({ data: [status, pitch, velocity], timeStamp }) {
 
 // --- Practice review ---
 
-function showProgress({ sessions, focus }) {
-  const percent = (value) => `${Math.round(value * 100)}%`;
-  if (sessions.length === 0) {
-    $("advice").textContent = "Play the piece once and your results will appear here.";
-  } else if (focus.length === 0) {
-    $("advice").textContent = "No weak spots in your recent sessions.";
-  } else {
-    const reasons = focus.map((b) => `bar ${b.bar} (${b.mistakes
-      ? `${b.mistakes} ${b.mistakes === 1 ? "mistake" : "mistakes"}`
-      : `tempo drifts ${percent(b.drift)}`})`);
-    $("advice").textContent = `Practise next: ${reasons.join(", ")}.`;
-  }
-  $("history").hidden = sessions.length === 0;
-  $("history").tBodies[0].replaceChildren(...sessions.map((s) => {
-    const row = document.createElement("tr");
-    const played = new Date(s.playedAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
-    for (const value of [played, percent(s.accuracy), s.wrong, s.missed, s.extra, percent(s.drift)]) {
-      row.insertCell().textContent = value;
-    }
-    return row;
+function showProgress(latest) {
+  progress = latest;
+  const { sessions, focus } = progress;
+  $("advice").textContent = describe(progress);
+  $("focus").replaceChildren(...focus.map(({ bar }) => {
+    const button = document.createElement("button");
+    button.textContent = `Repeat bar ${bar}`;
+    button.addEventListener("click", () => {
+      if (performing()) return;
+      $("some").checked = true;
+      $("first-bar").value = $("last-bar").value = bar;
+      $("stage").scrollIntoView({ behavior: "smooth" });
+      setStatus(`Ready to repeat bar ${bar}`);
+    });
+    return button;
   }));
+  $("share").hidden = $("history").hidden = sessions.length === 0;
+  fillHistory($("history").tBodies[0], sessions);
 }
+
+// Changing a bar number means wanting to practise those bars.
+for (const id of ["first-bar", "last-bar"]) {
+  $(id).addEventListener("input", () => { $("some").checked = true; });
+}
+
+// --- Sharing with a teacher ---
+
+const NAME_KEY = "accompanist-player";
+const SESSIONS_TO_SHARE = 10;
+let shared;
+
+$("share").addEventListener("click", async () => {
+  $("share-name").value = localStorage.getItem(NAME_KEY) ?? "";
+  $("share-status").textContent = "";
+  $("share-send").hidden = !navigator.share;
+  $("share-dialog").showModal();
+  await prepareReport();
+});
+$("share-name").addEventListener("input", prepareReport);
+$("share-close").addEventListener("click", () => $("share-dialog").close());
+
+/** Built before the click, because browsers only allow sharing straight after one. */
+async function prepareReport() {
+  const name = $("share-name").value.trim();
+  localStorage.setItem(NAME_KEY, name);
+  const sessions = progress.sessions.slice(0, SESSIONS_TO_SHARE);
+  const report = { name, title: piece.title, made: new Date().toISOString(), ...progress, sessions };
+  const [{ accuracy, firstBar, lastBar }] = sessions;
+  const text = `${name ? `${name}'s practice` : "Practice"}: ${piece.title}. Latest session: `
+    + `${Math.round(accuracy * 100)}% right in ${barRange(firstBar, lastBar)}. ${describe(progress)}`;
+  const url = await reportLink(report);
+  // Typing quickly can finish out of order; keep only the current name's report.
+  if (name === $("share-name").value.trim()) shared = { title: `Practice report: ${piece.title}`, text, ...(url && { url }) };
+  $("share-about").textContent = url
+    ? "This makes a link to a read-only report of your recent sessions. Anyone with the link can see it."
+    : "This shares a short summary as text. The online version of this app can share a full report as a link.";
+}
+
+$("share-send").addEventListener("click", async () => {
+  try {
+    await navigator.share(shared);
+    $("share-dialog").close();
+  } catch (error) {
+    if (error.name !== "AbortError") $("share-status").textContent = "Sharing did not work. Try copying instead.";
+  }
+});
+
+$("share-copy").addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText([shared.text, shared.url].filter(Boolean).join("\n"));
+    $("share-status").textContent = "Copied. Paste it into a message to your teacher.";
+  } catch {
+    $("share-status").textContent = "The browser did not allow copying.";
+  }
+});
 
 $("play").addEventListener("click", (event) => {
   event.currentTarget.blur(); // So playing notes cannot press the button again.

@@ -1,5 +1,5 @@
 // Typed access to the Rust engine. See engine-web/src/lib.rs.
-const MOVEMENTS = ["STAYED", "ADVANCED", "JUMPED"];
+const MOVEMENTS = ["STAYED", "ADVANCED", "JUMPED", "COMPLETED"];
 
 /** Starts a separate copy of the engine holding the given MIDI file. */
 async function open(midi) {
@@ -18,17 +18,25 @@ async function open(midi) {
   return { rust, rows, bytes, text, failure };
 }
 
-/** Loads a piece whose first part is the melody, ready to perform. */
+/** Loads a piece whose first part is the player's, ready to perform. */
 export async function loadEngine(midi) {
   const { rust, rows, failure } = await open(midi);
-  const notes = (count) => rows(count, 3).map(([beat, beats, pitch]) => ({ beat, beats, pitch }));
+  rust.choose(0);
   if (!rust.load(0)) throw failure();
 
+  /** The player's part. Each step is one note, or several played together. */
+  const steps = [];
+  for (const [beat, beats, pitch, step] of rows(rust.player(), 4)) {
+    steps[step] ??= { beat, beats: 0, notes: [] };
+    steps[step].beats = Math.max(steps[step].beats, beats);
+    steps[step].notes.push({ beat, beats, pitch });
+  }
   return {
     beatsPerBar: rust.beats_per_bar(),
-    melody: notes(rust.melody()),
-    accompaniment: notes(rust.accompaniment()),
-    start: () => rust.start(),
+    steps,
+    accompaniment: rows(rust.accompaniment(), 3).map(([beat, beats, pitch]) => ({ beat, beats, pitch })),
+    /** Plays the whole piece, or repeats bars [first, last]. False if there is nothing to play there. */
+    start: (bars) => rust.start(...(bars ?? [0, 0])) === 1,
     press(pitch, time) {
       const [[position, movement, confidence, secondsPerBeat]] = rows(rust.press(pitch, time), 4);
       return { position, movement: MOVEMENTS[movement], confidence, secondsPerBeat };
@@ -39,20 +47,22 @@ export async function loadEngine(midi) {
   };
 }
 
-/** Opens any MIDI file so its parts can be listed and one chosen as the melody. */
+/** Opens any MIDI file so its parts can be listed and some chosen for the player. */
 export async function importMidi(midi) {
   const { rust, rows, bytes, text, failure } = await open(midi);
   const parts = rows(rust.parts(), 2);
   if (parts.length === 0) throw failure();
   return {
     parts: parts.map(([notes, averagePitch], i) => ({ name: text(rust.part_name(i)), notes, averagePitch })),
-    /** The piece with this part's top line as the melody. */
-    choose(part) {
-      if (!rust.load(part)) throw failure();
-      const notes = rust.melody();
+    /** The piece with these parts for the player: every note, or only the top line. */
+    choose(chosen, topLine) {
+      for (const part of chosen) rust.choose(part);
+      if (!rust.load(topLine ? 1 : 0)) throw failure();
+      const notes = rust.player();
+      const others = rust.accompaniment();
       const length = rust.save();
       if (!length) throw failure();
-      return { notes, midi: bytes(length) };
+      return { notes, others, midi: bytes(length) };
     },
   };
 }

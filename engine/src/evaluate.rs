@@ -3,6 +3,7 @@
 use crate::accompanist::{Accompanist, Cue};
 use crate::score::Score;
 use crate::simulator::Played;
+use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
 /// Assumed delay between deciding to play a sound and hearing it.
@@ -39,20 +40,31 @@ pub fn run(score: &Score, performance: &[Played], report: &mut Report) -> Vec<Cu
     }
     accompanist.poll(f64::MAX, &mut cues);
 
+    let mut cue_times: HashMap<u64, Vec<f64>> = HashMap::new();
+    for cue in &cues {
+        cue_times.entry(cue.note.beat.to_bits()).or_default().push(cue.time);
+    }
+    let shared: HashSet<u64> = score.accompaniment.iter().map(|a| a.beat.to_bits()).collect();
     let mut start = None;
+    let mut previous = None;
     for note in performance {
         let Some(index) = note.truth else { continue };
-        let beat = score.melody[index].beat;
+        // A chord counts once, from its first note.
+        if previous.replace(index) == Some(index) {
+            continue;
+        }
+        let beat = score.steps[index].beat;
         let (start_time, start_beat) = *start.get_or_insert((note.time, beat));
-        if !score.accompaniment.iter().any(|a| (a.beat - beat).abs() < 1e-6) {
+        if !shared.contains(&beat.to_bits()) {
             continue;
         }
         let fixed = start_time + (beat - start_beat) * score.seconds_per_beat;
         report.fixed_errors.push((fixed - note.time).abs());
-        let nearest = cues
-            .iter()
-            .filter(|c| (c.note.beat - beat).abs() < 1e-6)
-            .map(|c| (c.time + OUTPUT_DELAY - note.time).abs())
+        let nearest = cue_times
+            .get(&beat.to_bits())
+            .into_iter()
+            .flatten()
+            .map(|time| (time + OUTPUT_DELAY - note.time).abs())
             .min_by(f64::total_cmp);
         match nearest {
             Some(error) if error <= MATCH_WINDOW => report.sync_errors.push(error),

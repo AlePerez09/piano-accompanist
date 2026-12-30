@@ -22,5 +22,5 @@ wait "$coach"
 
 rm -rf online/site
 cp -r service/src/main/resources/static online/site
-cp service/src/main/resources/pieces/ode-to-joy.mid online/coach/target/js/coach.js online/data.js online/site/
+cp service/src/main/resources/pieces/ode-to-joy.mid online/coach/target/js/coach.js online/*.js online/report.html online/site/
 echo "Built service/target/accompanist.jar and online/site"

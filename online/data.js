@@ -2,10 +2,11 @@
 // Has the same functions as the version that talks to the Java service.
 import { reviewSessions } from "./coach.js";
 import { loadEngine } from "./engine.js";
+import { pack } from "./report-data.js";
 
 const INCLUDED = { id: "ode-to-joy", title: "Ode to Joy, Beethoven", builtIn: true };
 const HISTORY = 20;
-const MOVEMENTS = ["STAYED", "ADVANCED", "JUMPED"];
+const MOVEMENTS = ["STAYED", "ADVANCED", "JUMPED", "COMPLETED"];
 
 export async function listPieces() {
   const added = await run("pieces", "readonly", (store) => store.getAll());
@@ -23,12 +24,13 @@ export async function loadMidi(id) {
 export async function loadProgress(id) {
   const saved = await run("sessions", "readonly", (store) => store.index("piece").getAll(id));
   const recent = saved.reverse().slice(0, HISTORY); // Keys count up, so this is latest first.
-  const { melody, beatsPerBar } = await loadEngine(await loadMidi(id));
-  const { reviews, focus } = JSON.parse(reviewSessions(
-    melody.map((n) => n.beat), melody.map((n) => n.pitch), beatsPerBar,
+  const { steps, beatsPerBar } = await loadEngine(await loadMidi(id));
+  const notes = steps.flatMap((step) => step.notes);
+  const { reviews, focus, bars } = JSON.parse(reviewSessions(
+    notes.map((n) => n.beat), notes.map((n) => n.pitch), beatsPerBar,
     recent.flatMap((s) => s.presses.flatMap((p) => [p.time, p.pitch, p.position, MOVEMENTS.indexOf(p.movement)])),
     recent.map((s) => s.presses.length)));
-  return { sessions: recent.map((s, i) => ({ playedAt: s.playedAt, ...reviews[i] })), focus };
+  return { sessions: recent.map((s, i) => ({ playedAt: s.playedAt, ...reviews[i] })), focus, bars };
 }
 
 /** Returns the updated progress. */
@@ -42,8 +44,8 @@ export async function saveSession(id, presses) {
 export async function addPiece(title, midi) {
   title = title.trim();
   if (!title) throw new Error("The piece needs a title.");
-  const { melody } = await loadEngine(midi);
-  if (melody.length < 2) throw new Error("The melody needs at least two notes.");
+  const { steps } = await loadEngine(midi);
+  if (steps.length < 2) throw new Error("The part you play needs at least two notes, one after the other.");
   const piece = { id: crypto.randomUUID(), title, midi: midi.slice().buffer };
   await run("pieces", "readwrite", (store) => store.add(piece));
   return { id: piece.id, title, builtIn: false };
@@ -88,4 +90,9 @@ function finished(transaction) {
     transaction.onerror = transaction.onabort = () =>
       reject(new Error("This device could not store it. It may be out of space."));
   });
+}
+
+/** A link that holds the whole report. The part after # is never sent to the website. */
+export async function reportLink(report) {
+  return new URL(`report.html#${await pack(report)}`, location.href).href;
 }
