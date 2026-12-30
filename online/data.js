@@ -56,12 +56,26 @@ export async function saveSession(id, hands, presses) {
   return loadProgress(id, hands);
 }
 
-export async function addPiece(title, source) {
+function checked(title) {
   title = title.trim();
   if (!title) throw new Error("The piece needs a title.");
+  return title;
+}
+
+export async function addPiece(title, source) {
+  title = checked(title);
   const piece = { id: crypto.randomUUID(), title, midi: source };
   await run("pieces", "readwrite", (store) => store.add(piece));
   return { id: piece.id, title, builtIn: false };
+}
+
+export async function renamePiece(id, title) {
+  title = checked(title);
+  const transaction = (await database()).transaction("pieces", "readwrite");
+  const store = transaction.objectStore("pieces");
+  const request = store.get(id);
+  request.onsuccess = () => request.result && store.put({ ...request.result, title });
+  await finished(transaction);
 }
 
 export async function removePiece(id) {

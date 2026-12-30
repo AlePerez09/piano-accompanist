@@ -1,9 +1,10 @@
-import { addPiece, keepTake, listPieces, loadProgress, loadSource, removePiece, reportLink, saveSession } from "./data.js";
+import { addPiece, keepTake, listPieces, loadProgress, loadSource, removePiece, renamePiece, reportLink, saveSession } from "./data.js";
 import { importMidi, loadEngine } from "./engine.js";
 import { choices, describeHands, fromText, toText } from "./hands.js";
-import { barRange, count, describe, fillHistory } from "./review.js";
+import { barRange, count, describe, describeBar, heat, sessionRow } from "./review.js";
 import { createRoll } from "./roll.js";
-import { outputDelay, playComputer, playPlayer, startSound } from "./sound.js";
+import { DEFAULTS, change, settings } from "./settings.js";
+import { outputDelay, playComputer, playPlayer, setVolumes, startSound } from "./sound.js";
 
 const $ = (id) => document.getElementById(id);
 const seconds = () => performance.now() / 1000;
@@ -18,10 +19,12 @@ const LOWEST_G = 7;
 const HIGHEST_G = 103;
 
 let pieces, piece, source, hands, engine, render, session, progress;
+const NAME_KEY = "accompanist-player";
 let firstKey = 55; // The pitch played by the A key.
 
 async function main() {
-  if (touch.matches) $("input").textContent = "Tap the keys to play, or connect a MIDI piano.";
+  showSettings();
+  showView();
   requestAnimationFrame(frame);
   offerMidi();
   await refreshPieces();
@@ -64,20 +67,19 @@ async function openPiece(id, newHands = fromText(localStorage.getItem(handsKey(i
     render = createRoll($("roll"), engine);
     $("title").textContent = document.title = piece.title;
     $("tempo").textContent = "";
-    $("remove").hidden = piece.builtIn;
-    const canSimulate = engine.simulate(0, 0).length > 0;
-    for (const part of [document.querySelector(".simulated"), $("demo")]) part.hidden = !canSimulate;
+    $("rename").hidden = $("remove").hidden = piece.builtIn;
+    showName();
+    $("demo").hidden = engine.simulate(0, 0).length === 0; // The piece is too short.
     firstKey = bestOctave();
     buildKeys();
     hint(0);
     const lastBar = barOf(engine.steps.length - 1);
     for (const input of [$("first-bar"), $("last-bar")]) input.max = lastBar;
     if (!samePiece) { // Changing hands keeps the bars, to practise them with each.
-      $("whole").checked = true;
+      $("some").checked = false;
       [$("first-bar").value, $("last-bar").value] = [1, Math.min(4, lastBar)];
     }
-    $("practice-heading").textContent = source.parts.length > 1
-      ? `Your practice: ${describeHands(source.parts, hands)}` : "Your practice";
+    $("history-heading").textContent = source.parts.length > 1 ? describeHands(source.parts, hands) : "Your sessions";
     showProgress(loaded);
     setStatus("Ready when you are");
   } catch (error) {
@@ -93,24 +95,40 @@ async function openPiece(id, newHands = fromText(localStorage.getItem(handsKey(i
 }
 
 const OTHER = "other";
+/** More choices than this go in a menu, as in orchestral pieces. */
+const MOST_BUTTONS = 4;
+const handsMenu = $("hands-menu").querySelector("select");
 
 function showHands() {
-  $("hands").replaceChildren(
-    ...choices(source.parts, hands).map(({ value, label }) => new Option(label, value)),
-    new Option("Something else…", OTHER));
-  $("hands").value = toText(hands);
+  const offered = [...choices(source.parts, hands), { value: OTHER, label: "Other…" }];
+  const current = toText(hands);
+  const buttons = offered.length <= MOST_BUTTONS;
+  $("hands").hidden = !buttons;
+  $("hands-menu").hidden = buttons;
+  $("hands").replaceChildren(...offered.map(({ value, label }) => {
+    const button = Object.assign(document.createElement("button"), { value, textContent: label });
+    if (value !== OTHER) button.ariaPressed = value === current;
+    button.addEventListener("click", () => chooseHands(value));
+    return button;
+  }));
+  handsMenu.replaceChildren(...offered.map(({ value, label }) => new Option(label, value)));
+  handsMenu.value = current;
 }
 
-$("hands").addEventListener("change", (event) => {
-  const { value } = event.target;
+function chooseHands(value) {
   if (value !== OTHER) return openPiece(piece.id, fromText(value));
-  event.target.value = toText(hands); // In case the dialog is cancelled.
   askForHands({ source, piece }, hands);
+}
+handsMenu.addEventListener("change", () => {
+  const { value } = handsMenu;
+  handsMenu.value = toText(hands); // In case the dialog is cancelled.
+  chooseHands(value);
 });
 
 /** Stops the piece changing during a performance, or anything starting during a load. */
 function lock(locked, playing = false) {
-  for (const id of ["piece", "hands", "add", "remove", "demo", "share", "whole", "some", "first-bar", "last-bar"]) $(id).disabled = locked;
+  for (const id of ["piece", "add", "rename", "remove", "demo", "share", "some", "first-bar", "last-bar"]) $(id).disabled = locked;
+  for (const control of [handsMenu, ...$("hands").children, ...$("bar-grid").children]) control.disabled = locked;
   $("play").disabled = (locked && !playing) || !piece;
 }
 
@@ -125,6 +143,39 @@ $("remove").addEventListener("click", async () => {
     await openPiece(pieces[0].id);
   } catch (error) {
     $("error").textContent = `The piece could not be removed. ${error.message}`;
+  }
+});
+
+/** Shows the piece's name, or the form that changes it. */
+function showName(renaming = false) {
+  $("name-view").hidden = renaming;
+  $("rename-form").hidden = !renaming;
+}
+
+$("rename").addEventListener("click", () => {
+  $("rename-label").textContent = `New name for ${piece.title}`;
+  $("new-name").value = piece.title;
+  showName(true);
+  $("new-name").select();
+});
+$("rename-cancel").addEventListener("click", () => {
+  showName();
+  $("rename").focus();
+});
+$("rename-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  $("error").textContent = "";
+  const { id } = piece;
+  try {
+    await renamePiece(id, $("new-name").value);
+    await refreshPieces();
+    piece = pieces.find((p) => p.id === id);
+    $("piece").value = id;
+    $("title").textContent = document.title = piece.title;
+    showName();
+    $("rename").focus();
+  } catch (error) {
+    $("error").textContent = `The piece could not be renamed. ${error.message}`;
   }
 });
 
@@ -221,12 +272,13 @@ const barOf = (step) => Math.floor(engine.steps[step].beat / engine.beatsPerBar 
 
 /** The bars chosen for practice, or undefined for the whole piece. */
 function chosenBars() {
-  if ($("whole").checked) return undefined;
+  if (!$("some").checked) return undefined;
   const bars = [$("first-bar"), $("last-bar")].map((input) => Math.round(Number(input.value)) || 1);
   return bars.sort((a, b) => a - b);
 }
 
 function begin(script) {
+  showName(); // Leaves the renaming form, if it was open.
   $("error").textContent = "";
   const bars = script ? undefined : chosenBars();
   if (!engine.start(bars)) {
@@ -250,8 +302,8 @@ function begin(script) {
   $("tempo").textContent = "";
   // On a small screen the button can be below the score it starts.
   const { top, bottom } = $("roll").getBoundingClientRect();
-  if (top < 0 || bottom > innerHeight) $("stage").scrollIntoView({ behavior: "smooth" });
-  setStatus(script ? "Simulated player starting" : "Listening. Start with the highlighted key.");
+  if (top < 0 || bottom > innerHeight) $("stage").scrollIntoView();
+  setStatus(script ? "Simulated player starting" : settings.hints ? "Listening. Start with the highlighted key." : "Listening. Start when you are ready.");
 }
 
 async function finish() {
@@ -283,6 +335,7 @@ let screenLock;
 
 /** Playing a MIDI piano does not touch the phone, which would otherwise go to sleep. */
 async function keepScreenOn() {
+  if (!settings.awake) return;
   try {
     screenLock = await navigator.wakeLock?.request("screen");
     if (!performing()) screenLock?.release();
@@ -470,7 +523,7 @@ function hint(step, played = new Set()) {
   const { scrollLeft, clientWidth } = $("keys");
   const left = key.offsetLeft - scrollLeft;
   if (left < key.offsetWidth * 2 || left > clientWidth - key.offsetWidth * 3) {
-    $("keys").scrollTo({ left: key.offsetLeft - clientWidth / 2, behavior: "smooth" });
+    $("keys").scrollTo({ left: key.offsetLeft - clientWidth / 2 });
   }
 }
 
@@ -482,7 +535,8 @@ function flash(pitch) {
 
 addEventListener("keydown", (event) => {
   if (!engine || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
-  if (event.target.matches("select, input:not([type=radio], [type=checkbox])") || document.querySelector("dialog[open]")) return;
+  if (event.target.matches("select, input:not([type=radio], [type=checkbox], [type=range])")
+    || document.querySelector("dialog[open]") || $("practice-view").hidden) return;
   const shift = { KeyZ: -12, KeyX: 12 }[event.code];
   if (shift) {
     const moved = firstKey + shift;
@@ -500,7 +554,10 @@ addEventListener("keydown", (event) => {
 
 /** Connects straight away if allowed before; otherwise offers a button that asks. */
 async function offerMidi() {
-  if (!navigator.requestMIDIAccess) return;
+  if (!navigator.requestMIDIAccess) {
+    $("input").textContent = "This browser cannot connect to one. Chrome and Edge can.";
+    return;
+  }
   const permission = await navigator.permissions?.query({ name: "midi" }).catch(() => undefined);
   if (permission?.state === "granted") await connectMidi();
   else $("connect").hidden = false;
@@ -518,7 +575,6 @@ async function connectMidi() {
   const refresh = () => {
     const pianos = [...access.inputs.values()].filter((input) => input.state === "connected");
     for (const piano of pianos) piano.onmidimessage = onMidi;
-    $("echo-option").hidden = pianos.length === 0;
     $("input").textContent = pianos.length
       ? `Connected to ${pianos.map((p) => p.name).join(", ")}.`
       : "No MIDI piano found yet. Plug it in and it will connect by itself.";
@@ -530,40 +586,115 @@ $("connect").addEventListener("click", connectMidi);
 
 function onMidi({ data: [status, pitch, velocity], timeStamp }) {
   if ((status & 0xf0) !== 0x90 || velocity === 0) return;
-  press(pitch, timeStamp, $("echo").checked);
+  press(pitch, timeStamp, settings.echo);
   flash(pitch);
 }
 
 // --- Practice review ---
 
+const LATEST = 3;
+
 function showProgress(latest) {
   progress = latest;
-  const { sessions, focus } = progress;
+  const { sessions, focus, bars } = progress;
+  $("advice-heading").textContent = sessions.length === 0 ? "Your results"
+    : focus.length === 0 ? "No weak spots" : `Work on bar ${focus[0].bar} next`;
   $("advice").textContent = describe(progress);
-  $("focus").replaceChildren(...focus.map(({ bar }) => {
-    const button = document.createElement("button");
-    button.textContent = `Repeat bar ${bar}`;
+  $("grid-help").hidden = bars.length === 0;
+  $("bar-grid").replaceChildren(...bars.map((played) => {
+    const { bar } = played;
+    const button = Object.assign(document.createElement("button"), { textContent: bar, className: heat(played) });
+    button.title = button.ariaLabel = `Repeat bar ${bar}: ${describeBar(played) || "no mistakes"}`;
     button.addEventListener("click", () => {
-      if (performing()) return;
       $("some").checked = true;
       $("first-bar").value = $("last-bar").value = bar;
-      $("stage").scrollIntoView({ behavior: "smooth" });
+      showChosenBars();
+      $("stage").scrollIntoView();
       setStatus(`Ready to repeat bar ${bar}`);
     });
     return button;
   }));
-  $("share").hidden = $("history").hidden = sessions.length === 0;
-  fillHistory($("history").tBodies[0], sessions);
+  showChosenBars();
+  $("history").hidden = sessions.length === 0;
+  const rows = sessions.map(sessionRow);
+  $("latest").replaceChildren(...rows.slice(0, LATEST));
+  $("earlier").hidden = rows.length <= LATEST;
+  $("earlier").querySelector("div").replaceChildren(...rows.slice(LATEST));
 }
+
+/** Outlines the bars chosen for practice. */
+function showChosenBars() {
+  const [first, last] = chosenBars() ?? [Infinity, 0];
+  for (const button of $("bar-grid").children) {
+    button.ariaPressed = Number(button.textContent) >= first && Number(button.textContent) <= last;
+  }
+}
+$("some").addEventListener("change", showChosenBars);
 
 // Changing a bar number means wanting to practise those bars.
 for (const id of ["first-bar", "last-bar"]) {
-  $(id).addEventListener("input", () => { $("some").checked = true; });
+  $(id).addEventListener("input", () => {
+    $("some").checked = true;
+    showChosenBars();
+  });
 }
+
+// --- Settings ---
+
+/** Shows the Practice or Settings tab, as the address says, so the back button works. */
+function showView() {
+  const settingUp = location.hash === "#settings";
+  if (settingUp && performing()) finish();
+  $("practice-view").hidden = settingUp;
+  $("settings-view").hidden = !settingUp;
+  for (const link of document.querySelectorAll("nav a")) {
+    if ((link.hash === "#settings") === settingUp) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
+  scrollTo({ top: 0, behavior: "instant" });
+}
+addEventListener("hashchange", showView);
+
+/** Makes every control show the current settings. Some settings have two controls. */
+function showSettings() {
+  for (const control of document.querySelectorAll("[data-setting]")) {
+    const value = settings[control.dataset.setting];
+    if (control.type === "checkbox") control.checked = value;
+    else control.value = value;
+    const output = control.parentElement.querySelector("output");
+    if (output) output.textContent = `${value}%`;
+  }
+  for (const button of $("theme").children) button.ariaPressed = button.value === settings.theme;
+  $("reset-hue").hidden = settings.hue === DEFAULTS.hue;
+  $("player").value = localStorage.getItem(NAME_KEY) ?? "";
+  // The phone's own bar at the top of the screen.
+  document.querySelector("meta[name=theme-color]").content = getComputedStyle(document.querySelector(".band")).backgroundColor;
+}
+
+function set(name, value) {
+  change(name, value);
+  setVolumes();
+  showSettings();
+}
+
+for (const control of document.querySelectorAll("[data-setting]")) {
+  control.addEventListener("input", () =>
+    set(control.dataset.setting, control.type === "checkbox" ? control.checked : Number(control.value)));
+}
+for (const button of $("theme").children) button.addEventListener("click", () => set("theme", button.value));
+$("reset-hue").addEventListener("click", () => {
+  set("hue", DEFAULTS.hue);
+  $("hue").focus();
+});
+$("test-sound").addEventListener("click", () => {
+  startSound();
+  playPlayer(74, seconds());
+  for (const pitch of [55, 59, 62]) playComputer(pitch, seconds(), 0.9);
+});
+$("player").addEventListener("input", () => localStorage.setItem(NAME_KEY, $("player").value.trim()));
 
 // --- Sharing with a teacher ---
 
-const NAME_KEY = "accompanist-player";
 const SESSIONS_TO_SHARE = 10;
 let shared;
 
@@ -581,6 +712,7 @@ $("share-close").addEventListener("click", () => $("share-dialog").close());
 async function prepareReport() {
   const name = $("share-name").value.trim();
   localStorage.setItem(NAME_KEY, name);
+  $("player").value = name;
   const sessions = progress.sessions.slice(0, SESSIONS_TO_SHARE);
   const title = source.parts.length > 1 ? `${piece.title} (${describeHands(source.parts, hands)})` : piece.title;
   const report = { name, title, made: new Date().toISOString(), ...progress, sessions };
@@ -618,7 +750,7 @@ $("play").addEventListener("click", (event) => {
   performing() ? finish() : begin();
 });
 $("demo").addEventListener("click", () =>
-  begin(engine.simulate(Number($("scenario").value), Math.floor(Math.random() * 2 ** 32))));
+  begin(engine.simulate(settings.scenario, Math.floor(Math.random() * 2 ** 32))));
 
 main().catch((error) => {
   setStatus("Could not start");

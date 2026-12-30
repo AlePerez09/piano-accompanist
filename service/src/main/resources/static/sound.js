@@ -1,18 +1,37 @@
 // Simple synthesized instruments. Times are in performance.now() seconds.
-let audio, out, player, computer;
+import { settings } from "./settings.js";
+
+let audio, master, player, computer;
 
 /** Browsers only allow sound after a click, so call this from one. */
 export function startSound() {
   if (!audio) {
     audio = new AudioContext({ latencyHint: "interactive" });
-    out = audio.createDynamicsCompressor();
-    out.connect(audio.destination);
+    // The limit comes last, so no choice of volumes can distort.
+    master = new GainNode(audio, { gain: 0 });
+    master.connect(audio.createDynamicsCompressor()).connect(audio.destination);
     const wave = (partials) =>
       audio.createPeriodicWave(new Float32Array(partials.length + 1), new Float32Array([0, ...partials]));
-    player = { wave: wave([1, 0.5, 0.3, 0.15, 0.08]), gain: 0.32, pan: 0.25 };
-    computer = { wave: wave([1, 0.25, 0.1]), gain: 0.1, pan: -0.25 };
+    const voice = (partials, gain, pan) => {
+      const fader = new GainNode(audio, { gain: 0 });
+      fader.connect(new StereoPannerNode(audio, { pan })).connect(master);
+      return { wave: wave(partials), gain, fader };
+    };
+    player = voice([1, 0.5, 0.3, 0.15, 0.08], 0.62, 0.25);
+    computer = voice([1, 0.25, 0.1], 0.43, -0.25);
+    setVolumes();
   }
   audio.resume();
+}
+
+/** Applies the volume settings, including to notes already sounding. */
+export function setVolumes() {
+  if (!audio) return;
+  // Squared, because hearing is not linear: this makes half way sound about half as loud.
+  const set = (node, percent) => node.gain.setTargetAtTime((percent / 100) ** 2, audio.currentTime, 0.015);
+  set(master, settings.volume);
+  set(player.fader, settings.mine);
+  set(computer.fader, settings.computer);
 }
 
 /** Seconds between playing a sound and hearing it, as the browser reports. */
@@ -34,12 +53,11 @@ function play(voice, pitch, time, seconds) {
   const start = Math.max(audio.currentTime, audio.currentTime + time - performance.now() / 1000);
   const tone = new OscillatorNode(audio, { periodicWave: voice.wave, frequency: 440 * 2 ** ((pitch - 69) / 12) });
   const level = new GainNode(audio, { gain: 0 });
-  const pan = new StereoPannerNode(audio, { pan: voice.pan });
   level.gain.setValueAtTime(0, start);
   level.gain.linearRampToValueAtTime(voice.gain, start + 0.006);
   level.gain.exponentialRampToValueAtTime(voice.gain * 0.3, start + Math.max(0.05, seconds));
   level.gain.linearRampToValueAtTime(0, start + Math.max(0.05, seconds) + 0.15);
-  tone.connect(level).connect(pan).connect(out);
+  tone.connect(level).connect(voice.fader);
   tone.start(start);
   tone.stop(start + seconds + 0.3);
 }

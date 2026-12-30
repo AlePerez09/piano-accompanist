@@ -4,77 +4,155 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Accompanist</title>
-<meta name="theme-color" content="#f3f6f8">
+<meta name="theme-color" content="#7a1531">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon.svg">
 <link rel="stylesheet" href="style.css">
+<!-- Before anything is drawn, so the page never shows in the wrong colours. -->
+<script type="module" src="settings.js" blocking="render"></script>
 </head>
 <body>
-<header>
-  <h1 id="title">Loading…</h1>
-  <div class="controls">
-    <label>Piece <select id="piece" disabled></select></label>
-    <label>You play <select id="hands" disabled></select></label>
-    <button id="add" disabled>Add a MIDI file</button>
-    <button id="remove" hidden>Remove this piece</button>
-    <input type="file" id="file" accept=".mid,.midi,audio/midi" hidden>
+<header class="band">
+  <div class="wide row spread top">
+    <div class="brand"><img src="icon.svg" width="28" height="28" alt=""> Accompanist</div>
+    <nav aria-label="Main">
+      <a href="#practice" aria-current="page">Practice</a>
+      <a href="#settings">Settings</a>
+    </nav>
   </div>
-  <p><span id="input">Play with your computer keyboard, or click the keys.</span>
-    <button id="connect" hidden>Connect a MIDI piano</button></p>
 </header>
-<main>
-  <section aria-label="Performance">
-    <div class="status" id="stage">
-      <strong id="status" role="status">Getting ready</strong>
-      <span id="tempo"></span>
+
+<div id="practice-view">
+  <div class="band">
+    <div class="wide heading">
+      <div>
+        <div id="name-view">
+          <h1 id="title">Loading…</h1>
+          <div class="links">
+            <button id="rename" class="link" hidden>Rename</button>
+            <label class="link menu">Change piece <select id="piece" aria-label="Change piece" disabled></select></label>
+            <button id="add" class="link" disabled>Add a MIDI file</button>
+            <button id="remove" class="link" hidden>Remove</button>
+          </div>
+        </div>
+        <form id="rename-form" hidden>
+          <label for="new-name" id="rename-label">New name</label>
+          <input id="new-name" required maxlength="100" autocomplete="off">
+          <div class="row">
+            <button type="submit">Save name</button>
+            <button type="button" id="rename-cancel">Cancel</button>
+          </div>
+        </form>
+        <input type="file" id="file" accept=".mid,.midi,audio/midi" hidden>
+      </div>
+      <div>
+        <div id="hands" class="segments" role="group" aria-label="You play"></div>
+        <label id="hands-menu" class="row" hidden>You play <select></select></label>
+      </div>
     </div>
-    <canvas id="roll" aria-label="Scrolling score with your notes marked"></canvas>
-    <div id="keys" aria-label="Piano keys"></div>
-    <p id="octave"></p>
-    <fieldset class="controls">
-      <legend>Practice</legend>
-      <label><input type="radio" name="bars" id="whole" checked> the whole piece</label>
-      <label><input type="radio" name="bars" id="some"> bars</label>
-      <input type="number" id="first-bar" min="1" aria-label="First bar to repeat">
-      <span>to</span>
-      <input type="number" id="last-bar" min="1" aria-label="Last bar to repeat">
-      <span>on repeat</span>
-    </fieldset>
-    <div class="controls">
-      <button id="play" class="primary" disabled>Start playing</button>
-      <label class="simulated">or watch a simulated player
-        <select id="scenario">
-          <option value="0">playing steadily</option>
-          <option value="1">with expressive tempo</option>
-          <option value="2">speeding up</option>
-          <option value="3">stopping for two seconds</option>
-          <option value="4">making mistakes</option>
-          <option value="5">skipping a bar</option>
-          <option value="6">repeating two bars</option>
-          <option value="7" selected>doing everything at once</option>
-        </select>
-      </label>
-      <button id="demo" disabled>Watch</button>
-      <label id="echo-option" hidden><input type="checkbox" id="echo"> Sound my piano through this device</label>
+  </div>
+
+  <main>
+    <section class="stage" id="stage" aria-label="Performance">
+      <div class="wide status">
+        <strong id="status" role="status">Getting ready</strong>
+        <span id="tempo"></span>
+      </div>
+      <canvas id="roll" aria-label="Scrolling score with your notes marked"></canvas>
+      <div id="keys" aria-label="Piano keys"></div>
+    </section>
+    <section class="bar" aria-label="Controls">
+      <div class="wide controls">
+        <div class="row">
+          <button id="play" class="primary" disabled>Start playing</button>
+          <button id="demo" disabled>Watch a demo</button>
+        </div>
+        <div class="row">
+          <label><input type="checkbox" id="some"> Repeat bars</label>
+          <input type="number" id="first-bar" min="1" aria-label="First bar to repeat">
+          <span>to</span>
+          <input type="number" id="last-bar" min="1" aria-label="Last bar to repeat">
+        </div>
+        <label class="volume">Volume <input type="range" data-setting="volume" min="0" max="100"><output></output></label>
+      </div>
+      <div class="wide">
+        <p id="octave"></p>
+        <p id="error" class="error" role="alert"></p>
+      </div>
+    </section>
+    <div class="wide columns">
+      <section class="results" aria-labelledby="advice-heading">
+        <h2 id="advice-heading"></h2>
+        <p id="advice"></p>
+        <p id="grid-help" class="soft" hidden>The stronger the color, the more mistakes. Tap a bar to repeat it.</p>
+        <div id="bar-grid"></div>
+      </section>
+      <section class="sessions" id="history" aria-labelledby="history-heading" hidden>
+        <div class="row spread">
+          <h2 id="history-heading"></h2>
+          <button id="share" class="link">Share with a teacher</button>
+        </div>
+        <div id="latest"></div>
+        <details id="earlier" hidden><summary>Earlier sessions</summary><div></div></details>
+      </section>
     </div>
-    <p id="error" class="error" role="alert"></p>
-  </section>
-  <section aria-labelledby="practice-heading">
-    <h2 id="practice-heading">Your practice</h2>
-    <p id="advice"></p>
-    <div class="controls"><span id="focus" class="controls"></span><button id="share" hidden>Share with a teacher</button></div>
-    <div class="scroll">
-      <table id="history" hidden>
-        <thead><tr><th>Played</th><th>Bars</th><th>Right notes</th><th>Wrong</th><th>Missed</th><th>Extra</th><th>Tempo drift</th></tr></thead>
-        <tbody></tbody>
-      </table>
-    </div>
-  </section>
-</main>
+  </main>
+</div>
+
+<div id="settings-view" hidden>
+  <div class="band"><div class="wide heading"><h1>Settings</h1></div></div>
+  <main class="wide columns settings">
+    <section>
+      <h2>Sound</h2>
+      <div class="setting"><label class="row spread" for="volume">Overall volume <output for="volume"></output></label>
+        <input type="range" id="volume" data-setting="volume" min="0" max="100"></div>
+      <div class="setting"><label class="row spread" for="computer">Accompaniment <output for="computer"></output></label>
+        <input type="range" id="computer" data-setting="computer" min="0" max="100"></div>
+      <div class="setting"><label class="row spread" for="mine">My notes <output for="mine"></output></label>
+        <input type="range" id="mine" data-setting="mine" min="0" max="100"></div>
+      <p class="soft">These change sound from this device. A real piano's own volume is set on the piano.</p>
+      <p><button id="test-sound" class="primary">Play a test sound</button></p>
+      <div class="setting"><label class="check"><input type="checkbox" data-setting="echo">
+        <span><b>Sound my piano through this device</b><span class="soft">Leave this off if your piano makes its own sound.</span></span></label></div>
+    </section>
+    <section>
+      <h2>Display</h2>
+      <div class="setting row spread"><b>Appearance</b>
+        <div class="segments" id="theme" role="group" aria-label="Appearance">
+          <button value="device">Device</button><button value="light">Light</button><button value="dark">Dark</button>
+        </div></div>
+      <div class="setting">
+        <div class="row spread"><label for="hue"><b>Color</b></label><button id="reset-hue" class="link">Reset to red</button></div>
+        <input type="range" id="hue" data-setting="hue" min="0" max="359">
+      </div>
+      <div class="setting"><label class="check"><input type="checkbox" data-setting="hints">
+        <span><b>Light up the next key</b><span class="soft">Turn this off to practice from memory.</span></span></label></div>
+      <div class="setting"><label class="check"><input type="checkbox" data-setting="awake">
+        <span><b>Keep the screen on while playing</b><span class="soft">Useful with a phone on the music stand.</span></span></label></div>
+      <h2>You and your piano</h2>
+      <div class="setting row spread"><div><b>MIDI piano</b><span id="input" class="soft" role="status">Not connected</span></div>
+        <button id="connect" hidden>Connect</button></div>
+      <div class="setting"><label for="player">Name on teacher reports</label>
+        <input id="player" maxlength="60" placeholder="Optional" autocomplete="name"></div>
+      <div class="setting"><label for="scenario">When I watch a demo, the player should</label>
+        <select id="scenario" data-setting="scenario">
+          <option value="0">play steadily</option>
+          <option value="1">use expressive tempo</option>
+          <option value="2">speed up</option>
+          <option value="3">stop for two seconds</option>
+          <option value="4">make mistakes</option>
+          <option value="5">skip a bar</option>
+          <option value="6">repeat two bars</option>
+          <option value="7">do everything at once</option>
+        </select></div>
+    </section>
+  </main>
+</div>
+
 <dialog id="import" aria-labelledby="import-heading">
   <form id="import-form">
     <h2 id="import-heading">Add a piece</h2>
-    <label>Title <input id="import-title" required maxlength="100" autocomplete="off"></label>
+    <label class="field">Title <input id="import-title" required maxlength="100" autocomplete="off"></label>
     <fieldset>
       <legend>Parts you will play. For both hands, tick both.</legend>
       <div id="import-parts"></div>
@@ -86,7 +164,7 @@
     </fieldset>
     <p id="import-summary"></p>
     <p id="import-error" class="error" role="alert"></p>
-    <div class="controls">
+    <div class="row">
       <button id="import-add" class="primary">Add piece</button>
       <button id="import-cancel" type="button">Cancel</button>
     </div>
@@ -95,9 +173,9 @@
 <dialog id="share-dialog" aria-labelledby="share-heading">
   <h2 id="share-heading">Share with a teacher</h2>
   <p id="share-about"></p>
-  <label>Your name (optional) <input id="share-name" maxlength="60" autocomplete="name"></label>
+  <label class="field">Your name (optional) <input id="share-name" maxlength="60" autocomplete="name"></label>
   <p id="share-status" role="status"></p>
-  <div class="controls">
+  <div class="row">
     <button id="share-send" class="primary">Share</button>
     <button id="share-copy">Copy</button>
     <button id="share-close">Close</button>

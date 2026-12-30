@@ -15,6 +15,7 @@ import java.util.regex.Pattern;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -66,10 +67,7 @@ public class PracticeController {
     @PostMapping(consumes = "audio/midi")
     @ResponseStatus(HttpStatus.CREATED)
     Piece add(@RequestParam String title, @RequestBody byte[] midi) {
-        title = title.strip();
-        if (title.isEmpty() || title.length() > MAX_TITLE) {
-            throw invalid("A title needs between 1 and " + MAX_TITLE + " characters");
-        }
+        title = checkTitle(title);
         checkSize(midi);
         if (midi.length < 4 || !MIDI_STARTS.contains(new String(midi, 0, 4, StandardCharsets.ISO_8859_1))) {
             throw invalid("This is not a MIDI file");
@@ -96,6 +94,14 @@ public class PracticeController {
             throw invalid("This is not a readable MIDI file");
         }
         return pieces.keepTake(id, hands, midi);
+    }
+
+    @PatchMapping("/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void rename(@PathVariable String id, @RequestParam String title) {
+        if (!pieces.rename(id, checkTitle(title))) {
+            throw notFound(id);
+        }
     }
 
     @DeleteMapping("/{id}")
@@ -136,6 +142,14 @@ public class PracticeController {
 
     private PlayerPart part(String id, String hands) {
         return pieces.part(id, hands).orElseThrow(() -> notFound(id));
+    }
+
+    private static String checkTitle(String title) {
+        title = title.strip();
+        if (title.isEmpty() || title.length() > MAX_TITLE) {
+            throw invalid("A title needs between 1 and " + MAX_TITLE + " characters");
+        }
+        return title;
     }
 
     private static void checkSize(byte[] midi) {

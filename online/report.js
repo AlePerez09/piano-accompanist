@@ -1,5 +1,5 @@
 import { unpack } from "./report-data.js";
-import { count, describe, describeBar, fillHistory } from "./review.js";
+import { count, describe, describeBar, fillHistory, heat } from "./review.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -24,8 +24,7 @@ async function show() {
     heading.textContent = `Bar ${bar.bar}`;
     const problem = describeBar(bar);
     item.append(heading, problem || `${count(bar.right, "note")} right`);
-    if (bar.mistakes / (bar.right + bar.mistakes) >= 0.25) item.className = "many";
-    else if (problem) item.className = "some";
+    item.className = heat(bar);
     return item;
   }));
   fillHistory($("history").tBodies[0], sessions);

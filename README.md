@@ -41,9 +41,13 @@ Then open <http://localhost:8080>. Your pieces and practice history are saved in
   or both. Play every note, or just the top line. The computer plays the rest.
 - **Switch hands.** Change what you play at any time, for example the right hand, then
   the left, then both. Each choice keeps its own history.
-- **Repeat some bars.** Choose them yourself, or use the buttons the coach suggests.
+- **Repeat some bars.** Choose them yourself, or tap a bar in your results. The stronger
+  its color, the more mistakes you made there.
 - **Share with a teacher.** The online version makes a link to a read-only report. The
   report is inside the link itself, so nothing is stored on a server.
+- **Rename your pieces.** Their practice history stays with them.
+- **Make it yours.** The Settings tab has separate volumes for the accompaniment and your
+  notes, light and dark looks, a color slider, and a way to practice without hints.
 
 Drums are left out, and only the first time signature is used for bar numbers.
 
@@ -119,3 +123,8 @@ on these scenarios, so expect lower numbers with real players.
 
 1. Test with real pianists and a real MIDI piano
 2. Microphone input
+
+## Fonts
+
+Bodoni Moda and Figtree, both under the SIL Open Font License. See
+`service/src/main/resources/static/fonts/LICENSE.txt`.

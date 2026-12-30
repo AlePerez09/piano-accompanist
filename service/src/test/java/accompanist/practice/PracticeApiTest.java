@@ -1,7 +1,9 @@
 package accompanist.practice;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -10,6 +12,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.jayway.jsonpath.JsonPath;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.concurrent.Executors;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -17,6 +21,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 @SpringBootTest(properties = "spring.datasource.url=jdbc:h2:mem:test")
@@ -121,6 +126,40 @@ class PracticeApiTest {
         later[later.length - 5] ^= 1;
         keepTake(ODE, "1-top", prepared).andExpect(content().bytes(prepared));
         keepTake(ODE, "1-top", later).andExpect(content().bytes(prepared));
+    }
+
+    @Test
+    void renamingKeepsThePieceAndItsHistory() throws Exception {
+        String body = upload("bwv 114", odeToJoy()).andReturn().getResponse().getContentAsString();
+        String piece = "/api/pieces/" + JsonPath.read(body, "$.id");
+        keepTake(piece, "0", odeToJoy());
+        http.perform(post(piece + "/takes/0/sessions").contentType(MediaType.APPLICATION_JSON).content(
+                "{\"presses\":[{\"time\":0,\"pitch\":64,\"position\":0,\"movement\":\"ADVANCED\"}]}"));
+
+        http.perform(patch(piece).param("title", " Minuet ")).andExpect(status().isNoContent());
+        http.perform(get("/api/pieces")).andExpect(jsonPath("$[1].title").value("Minuet"));
+        http.perform(get(piece + "/takes/0/progress")).andExpect(jsonPath("$.sessions.length()").value(1));
+
+        http.perform(patch(piece).param("title", " ")).andExpect(status().isBadRequest());
+        http.perform(patch(piece).param("title", "x".repeat(101))).andExpect(status().isBadRequest());
+        http.perform(patch(ODE).param("title", "Mine")).andExpect(status().isNotFound());
+    }
+
+    /** For example, two tabs opening the same piece for the first time. */
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void keepsOneTakeWhenSeveralArriveTogether() throws Exception {
+        byte[] midi = odeToJoy();
+        var pages = Executors.newFixedThreadPool(8);
+        try {
+            var results = pages.invokeAll(Collections.nCopies(8, () ->
+                    keepTake(ODE, "9", midi).andReturn().getResponse().getStatus()));
+            for (var result : results) {
+                assertEquals(200, result.get());
+            }
+        } finally {
+            pages.shutdown();
+        }
     }
 
     @Test

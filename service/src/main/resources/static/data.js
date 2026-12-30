@@ -46,6 +46,10 @@ export async function addPiece(title, source) {
   return response.json();
 }
 
+export async function renamePiece(id, title) {
+  await request(`api/pieces/${id}?title=${encodeURIComponent(title)}`, { method: "PATCH" });
+}
+
 export async function removePiece(id) {
   await request(`api/pieces/${id}`, { method: "DELETE" });
 }

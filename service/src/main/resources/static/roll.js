@@ -1,11 +1,14 @@
 // Draws the score scrolling past a fixed line that marks the player's place.
 const PIXELS_PER_BEAT = 64;
+// The stage behind the score is always dark. Right notes take the canvas's CSS color.
+const COMING = "#fff";
+const WRONG = "#ffb454";
+const COMPUTER = "rgb(255 255 255 / .36)";
+const LINES = "rgb(255 255 255 / .17)";
+const NUMBERS = "rgb(255 255 255 / .8)";
+const CHOSEN = "rgb(255 255 255 / .1)";
 
 export function createRoll(canvas, { steps, accompaniment, beatsPerBar }) {
-  const css = getComputedStyle(document.documentElement);
-  const colour = (name) => css.getPropertyValue(`--${name}`).trim();
-  const colours = Object.fromEntries(
-    ["ink", "muted", "line", "right", "wrong", "computer", "chosen"].map((name) => [name, colour(name)]));
   const player = steps.flatMap((step) => step.notes);
   const pitches = [...player, ...accompaniment].map((n) => n.pitch);
   const low = Math.min(...pitches) - 2;
@@ -35,32 +38,40 @@ export function createRoll(canvas, { steps, accompaniment, beatsPerBar }) {
     const top = 26;
     const row = (height - top) / (high - low);
     const y = (pitch) => top + (high - pitch - 0.5) * row;
-    const thickness = Math.min(10, Math.max(3, row * 0.9));
-    const bar = (note, fill) => {
+    const thickness = Math.min(10, Math.max(4, row * 0.9));
+    const right = getComputedStyle(canvas).color;
+    const bar = (note, fill, hollow) => {
       const left = x(note.beat);
       const length = note.beats * PIXELS_PER_BEAT - 3;
       if (left > width || left + length < 0) return;
-      draw.fillStyle = fill;
+      const inset = hollow ? 1 : 0; // Half the outline.
       draw.beginPath();
-      draw.roundRect(left, y(note.pitch) - thickness / 2, Math.max(2, length), thickness, thickness * 0.3);
-      draw.fill();
+      draw.roundRect(left + inset, y(note.pitch) - thickness / 2 + inset,
+        Math.max(2, length - 2 * inset), thickness - 2 * inset, thickness / 2);
+      draw.fillStyle = draw.strokeStyle = fill;
+      draw.lineWidth = 2;
+      hollow ? draw.stroke() : draw.fill();
     };
 
     if (bars) {
-      draw.fillStyle = colours.chosen;
+      draw.fillStyle = CHOSEN;
       const from = x((bars[0] - 1) * beatsPerBar) - 2;
       draw.fillRect(from, 0, (bars[1] - bars[0] + 1) * beatsPerBar * PIXELS_PER_BEAT, height);
     }
-    draw.font = "13px system-ui, sans-serif";
+    draw.font = "14px Figtree, system-ui, sans-serif";
     for (let b = 0; b <= end; b += beatsPerBar) {
-      draw.fillStyle = colours.line;
+      draw.fillStyle = LINES;
       draw.fillRect(x(b) - 2, 0, 1, height);
-      draw.fillStyle = colours.muted;
+      draw.fillStyle = NUMBERS;
       if (b < end) draw.fillText(b / beatsPerBar + 1, x(b) + 4, 17);
     }
-    for (const note of accompaniment) bar(note, colours.computer);
-    for (const note of player) bar(note, colours[marks.get(note)] ?? colours.ink);
-    draw.strokeStyle = colours.wrong;
+    for (const note of accompaniment) bar(note, COMPUTER);
+    for (const note of player) {
+      const mark = marks.get(note);
+      // Hollow as well as another colour, for anyone who cannot tell the two apart.
+      bar(note, mark === "right" ? right : mark === "wrong" ? WRONG : COMING, mark === "wrong");
+    }
+    draw.strokeStyle = WRONG;
     draw.lineWidth = 2;
     for (const slip of slips) {
       const cx = x(slip.beat) + 5;
@@ -70,7 +81,7 @@ export function createRoll(canvas, { steps, accompaniment, beatsPerBar }) {
       draw.moveTo(cx + 5, cy - 5); draw.lineTo(cx - 5, cy + 5);
       draw.stroke();
     }
-    draw.fillStyle = colours.ink;
-    draw.fillRect(now - 1, 0, 2, height);
+    draw.fillStyle = COMING;
+    draw.fillRect(now - 1, 0, 3, height);
   };
 }

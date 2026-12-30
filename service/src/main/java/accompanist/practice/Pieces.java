@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
@@ -58,11 +59,14 @@ public class Pieces {
     }
 
     /** Stores a take unless there already is one, and returns the one that is stored. */
-    @Transactional
     public byte[] keepTake(String id, String hands, byte[] midi) {
         return take(id, hands).orElseGet(() -> {
-            db.sql("INSERT INTO take (piece, hands, midi) VALUES (?, ?, ?)").params(id, hands, midi).update();
-            return midi;
+            try {
+                db.sql("INSERT INTO take (piece, hands, midi) VALUES (?, ?, ?)").params(id, hands, midi).update();
+                return midi;
+            } catch (DuplicateKeyException e) {
+                return take(id, hands).orElseThrow(); // Another tab stored it a moment ago.
+            }
         });
     }
 
@@ -82,6 +86,11 @@ public class Pieces {
                 .params(piece.id(), title, midi, OffsetDateTime.now())
                 .update();
         return piece;
+    }
+
+    /** Renames an added piece. Returns false if there is no such piece. */
+    public boolean rename(String id, String title) {
+        return db.sql("UPDATE piece SET title = ? WHERE id = ?").params(title, id).update() > 0;
     }
 
     /** Removes an added piece and its practice history. Returns false if there is no such piece. */
