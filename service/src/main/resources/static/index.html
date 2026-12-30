@@ -59,6 +59,11 @@
         <span id="tempo"></span>
       </div>
       <canvas id="roll" aria-label="Scrolling score with your notes marked"></canvas>
+      <div class="wide place">
+        <label>Bar <input type="number" id="bar" min="1" value="1" disabled></label>
+        <span>of <span id="bar-count">1</span></span>
+        <input type="range" id="place" min="1" value="1" aria-label="Move through the piece, by bar" disabled>
+      </div>
       <div id="keys" aria-label="Piano keys"></div>
     </section>
     <section class="bar" aria-label="Controls">

@@ -28,8 +28,12 @@ pub struct Accompanist {
     anchor: Option<(usize, f64)>,
     cursor: usize,
     clock: f64,
-    /// When practising some bars, where their first step is in the whole piece.
-    excerpt_from: Option<usize>,
+    /// Whether the end leads back to the start, as when practising some bars.
+    repeats: bool,
+    /// Where the first step of `score` is in the whole piece.
+    offset: usize,
+    /// Whether the player begins somewhere other than the start of the piece.
+    begins_elsewhere: bool,
 }
 
 impl Accompanist {
@@ -42,7 +46,9 @@ impl Accompanist {
             anchor: None,
             cursor: 0,
             clock: 0.0,
-            excerpt_from: None,
+            repeats: false,
+            offset: 0,
+            begins_elsewhere: false,
         }
     }
 
@@ -57,7 +63,21 @@ impl Accompanist {
         if score.steps.is_empty() {
             return None;
         }
-        Some(Accompanist { excerpt_from: Some(start), ..Accompanist::new(score) })
+        Some(Accompanist { repeats: true, offset: start, begins_elsewhere: true, ..Accompanist::new(score) })
+    }
+
+    /// Waits for the player to begin at `bar`, counted from 1, or at their first
+    /// notes after it. Returns false if they have none.
+    pub fn skip_to(&mut self, bar: usize) -> bool {
+        let from = bar.saturating_sub(1) as f64 * self.score.beats_per_bar - 1e-6;
+        let step = self.score.steps.partition_point(|s| s.beat < from);
+        if step == self.score.steps.len() {
+            return false;
+        }
+        self.follower.wait_for(step);
+        self.anchor = None;
+        self.begins_elsewhere = true;
+        true
     }
 
     pub fn seconds_per_beat(&self) -> f64 {
@@ -67,19 +87,19 @@ impl Accompanist {
     /// Call when the player presses a key, after polling up to `time`.
     ///
     /// Positions count from the start of the piece, even when repeating bars.
-    /// Starting those bars, the first time or again, is reported as a jump.
+    /// Starting those bars, the first time or again, is reported as a jump, and
+    /// so is starting after `skip_to`.
     pub fn on_note(&mut self, pitch: u8, time: f64) -> Update {
-        let Some(offset) = self.excerpt_from else { return self.follow(pitch, time) };
-        if self.follower.is_past_end(pitch) && self.score.steps[0].pitches() & (1 << pitch) != 0 {
+        if self.repeats && self.follower.is_past_end(pitch) && self.score.steps[0].pitches() & (1 << pitch) != 0 {
             self.follower = Follower::new(&self.score);
             self.anchor = None;
         }
-        let starting = self.anchor.is_none();
+        let starting = self.begins_elsewhere && self.anchor.is_none();
         let mut update = self.follow(pitch, time);
         if starting && update.movement == Movement::Advanced {
             update.movement = Movement::Jumped;
         }
-        update.position = update.position.map(|p| p + offset);
+        update.position = update.position.map(|p| p + self.offset);
         update
     }
 

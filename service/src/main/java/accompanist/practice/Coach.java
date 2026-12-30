@@ -135,6 +135,9 @@ public final class Coach {
         double onset = 0;
         for (var press : presses) {
             Visit current = visits.isEmpty() ? null : visits.get(visits.size() - 1);
+            if (press.position() < 0) {
+                continue; // A stray key before beginning, or after choosing another bar.
+            }
             if (press.movement() == Movement.STAYED || press.movement() == Movement.COMPLETED) {
                 if (current != null) {
                     record(current, part.steps().get(position), press.pitch());

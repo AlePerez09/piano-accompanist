@@ -184,3 +184,51 @@ fn bars_without_notes_cannot_be_repeated() {
     assert!(Accompanist::repeating(Score::ode_to_joy(), 17, 20).is_none());
     assert!(Accompanist::repeating(Score::ode_to_joy(), 5, 4).is_none());
 }
+
+#[test]
+fn skipping_begins_again_at_the_chosen_bar() {
+    let score = Score::ode_to_joy();
+    let mut accompanist = Accompanist::new(score.clone());
+    let mut cues = Vec::new();
+    let mut time = 0.0;
+    let mut play = |accompanist: &mut Accompanist, step: usize| {
+        time += 0.6;
+        accompanist.poll(time, &mut cues);
+        let before = cues.len();
+        let update = accompanist.on_note(score.steps[step].notes[0].pitch, time);
+        accompanist.poll(time + 0.01, &mut cues);
+        (update, cues[before..].iter().map(|c| c.note.beat).collect::<Vec<_>>())
+    };
+    for step in 0..6 {
+        play(&mut accompanist, step);
+    }
+    // Forwards, then backwards. Bars 1, 5 and 13 sound the same, so only being told
+    // the bar can separate them.
+    for bar in [13, 5, 1] {
+        assert!(accompanist.skip_to(bar));
+        let beat = (bar - 1) as f64 * 4.0;
+        let first = score.steps.iter().position(|s| s.beat == beat).unwrap();
+        for step in first..first + 6 {
+            let (update, sounded) = play(&mut accompanist, step);
+            assert_eq!(update.position, Some(step), "bar {bar}");
+            let expected = if step == first { Movement::Jumped } else { Movement::Advanced };
+            assert_eq!(update.movement, expected);
+            if step == first {
+                assert_eq!(sounded, [beat], "only the bass note on the first beat");
+            }
+        }
+        assert!((accompanist.seconds_per_beat() - 0.6).abs() < 0.02, "the tempo carries over");
+    }
+}
+
+#[test]
+fn accompaniment_waits_after_skipping() {
+    let score = Score::ode_to_joy();
+    let mut accompanist = Accompanist::new(score.clone());
+    accompanist.on_note(64, 0.0);
+    assert!(accompanist.skip_to(9));
+    let mut cues = Vec::new();
+    accompanist.poll(30.0, &mut cues);
+    assert!(cues.is_empty());
+    assert!(!accompanist.skip_to(17), "the piece has 16 bars");
+}

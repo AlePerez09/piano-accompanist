@@ -75,7 +75,7 @@ pub struct Follower {
     fade: Vec<f64>,
     /// Scratch space: probability of jumping to each step.
     jump: Vec<f64>,
-    // State 0 means "not started"; state k means step k-1 is being played.
+    // State 0 means "about to begin"; state k means step k-1 is being played.
     probability: Vec<f64>,
     // When each state's step began, so extra notes do not distort gaps.
     onset: Vec<f64>,
@@ -86,6 +86,8 @@ pub struct Follower {
     next_onset: Vec<f64>,
     next_heard: Vec<u128>,
     state: usize,
+    /// The step that state 0 is about to begin with.
+    entry: usize,
 }
 
 impl Follower {
@@ -115,7 +117,17 @@ impl Follower {
             heard: vec![0; n + 1],
             next_heard: vec![0; n + 1],
             state: 0,
+            entry: 0,
         }
+    }
+
+    /// Forgets the current place, and expects the player to begin at `step`.
+    pub fn wait_for(&mut self, step: usize) {
+        self.probability.fill(0.0);
+        self.probability[0] = 1.0;
+        self.heard.fill(0);
+        self.state = 0;
+        self.entry = step;
     }
 
     /// Processes one key press at `time` seconds, given the current tempo.
@@ -138,8 +150,11 @@ impl Follower {
                 }
                 let chord = self.pitches[s - 1];
                 arrived += P_JUMP * self.jump[s - 1] * UNINFORMATIVE;
-                arrived += self.step(s, 1, P_NEXT, time, seconds_per_beat);
+                arrived += self.begin(s);
                 if s > 1 {
+                    arrived += self.step(s, 1, P_NEXT, time, seconds_per_beat);
+                }
+                if s > 2 {
                     arrived += self.step(s, 2, P_SKIP_ONE, time, seconds_per_beat);
                 }
                 struck = chord & key;
@@ -187,15 +202,17 @@ impl Follower {
     /// one per direction, replace comparing every pair of notes.
     fn spread_jumps(&mut self) {
         let n = self.jump.len();
-        let mut near = self.probability[0]; // Not started: nearest the opening.
+        // A player about to begin is nearest the step to begin with.
+        let here = |i: usize| self.probability[i + 1] + if i == self.entry { self.probability[0] } else { 0.0 };
+        let mut near = 0.0;
         for i in 0..n {
-            near = near * self.fade[i] + self.probability[i + 1];
+            near = near * self.fade[i] + here(i);
             self.jump[i] = near;
         }
         near = 0.0;
         for i in (0..n).rev() {
             self.jump[i] += near;
-            near = (near + self.probability[i + 1]) * self.fade[i];
+            near = (near + here(i)) * self.fade[i];
         }
         let mut total = 0.0;
         for (jump, weight) in self.jump.iter_mut().zip(&self.jump_weight) {
@@ -207,17 +224,23 @@ impl Follower {
         }
     }
 
+    /// The chance of beginning in state `to`.
+    fn begin(&self, to: usize) -> f64 {
+        let prior = match to.checked_sub(self.entry + 1) {
+            Some(0) => P_NEXT,
+            Some(1) => P_SKIP_ONE,
+            _ => return 0.0,
+        };
+        self.probability[0] * prior * UNINFORMATIVE
+    }
+
     fn step(&self, to: usize, distance: usize, prior: f64, time: f64, spb: f64) -> f64 {
         let from = to - distance;
         if self.probability[from] < NEGLIGIBLE {
             return 0.0;
         }
-        let timing = if from == 0 {
-            UNINFORMATIVE
-        } else {
-            let expected = (self.beats[to - 1] - self.beats[from - 1]) * spb;
-            timing_density(time - self.onset[from], expected)
-        };
+        let expected = (self.beats[to - 1] - self.beats[from - 1]) * spb;
+        let timing = timing_density(time - self.onset[from], expected);
         let omitted = P_OMIT.powi(self.remaining(from).count_ones() as i32);
         self.probability[from] * omitted * prior * timing
     }
@@ -230,7 +253,8 @@ impl Follower {
             .enumerate()
             .max_by(|a, b| a.1.total_cmp(&b.1))
             .expect("there is always a not-started state");
-        let near = best > self.state && best <= self.state + 2;
+        let from = if self.state == 0 { self.entry } else { self.state };
+        let near = best > from && best <= from + 2;
         let movement = if best == self.state {
             if adds_to_chord { Movement::Completed } else { Movement::Stayed }
         } else if near {

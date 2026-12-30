@@ -43,6 +43,8 @@ Then open <http://localhost:8080>. Your pieces and practice history are saved in
   the left, then both. Each choice keeps its own history.
 - **Repeat some bars.** Choose them yourself, or tap a bar in your results. The stronger
   its color, the more mistakes you made there.
+- **Skip around.** Drag the slider under the score, or type a bar number, before or while
+  you play. The computer waits for you there, and skipped bars are not mistakes.
 - **Share with a teacher.** The online version makes a link to a read-only report. The
   report is inside the link itself, so nothing is stored on a server.
 - **Rename your pieces.** Their practice history stays with them.

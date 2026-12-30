@@ -20,6 +20,7 @@ const HIGHEST_G = 103;
 
 let pieces, piece, source, hands, engine, render, session, progress;
 const NAME_KEY = "accompanist-player";
+let startBar = 1; // Where to begin, unless repeating some bars.
 let firstKey = 55; // The pitch played by the A key.
 
 async function main() {
@@ -72,8 +73,9 @@ async function openPiece(id, newHands = fromText(localStorage.getItem(handsKey(i
     $("demo").hidden = engine.simulate(0, 0).length === 0; // The piece is too short.
     firstKey = bestOctave();
     buildKeys();
-    hint(0);
     const lastBar = barOf(engine.steps.length - 1);
+    $("bar").max = $("place").max = $("bar-count").textContent = lastBar;
+    startBar = samePiece ? Math.min(startBar, lastBar) : 1;
     for (const input of [$("first-bar"), $("last-bar")]) input.max = lastBar;
     if (!samePiece) { // Changing hands keeps the bars, to practise them with each.
       $("some").checked = false;
@@ -81,6 +83,7 @@ async function openPiece(id, newHands = fromText(localStorage.getItem(handsKey(i
     }
     $("history-heading").textContent = source.parts.length > 1 ? describeHands(source.parts, hands) : "Your sessions";
     showProgress(loaded);
+    hint(startingStep());
     setStatus("Ready when you are");
   } catch (error) {
     setStatus("Could not open this piece");
@@ -130,6 +133,8 @@ function lock(locked, playing = false) {
   for (const id of ["piece", "add", "rename", "remove", "demo", "share", "some", "first-bar", "last-bar"]) $(id).disabled = locked;
   for (const control of [handsMenu, ...$("hands").children, ...$("bar-grid").children]) control.disabled = locked;
   $("play").disabled = (locked && !playing) || !piece;
+  // Skipping works while playing, but would defeat repeating some bars.
+  $("bar").disabled = $("place").disabled = locked && !(playing && !session.bars);
 }
 
 $("piece").addEventListener("change", (event) => openPiece(event.target.value));
@@ -247,6 +252,19 @@ $("import-parts").addEventListener("change", chooseParts);
 for (const id of ["import-all", "import-top"]) $(id).addEventListener("change", chooseParts);
 $("import-cancel").addEventListener("click", () => $("import").close());
 
+// Clicking outside a dialog closes it. Dragging out of one, as when selecting text, does not.
+for (const dialog of document.querySelectorAll("dialog")) {
+  const isOutside = ({ target, clientX: x, clientY: y }) => {
+    const { left, right, top, bottom } = dialog.getBoundingClientRect();
+    return target === dialog && (x < left || x > right || y < top || y > bottom);
+  };
+  let pressedOutside = false;
+  dialog.addEventListener("pointerdown", (event) => { pressedOutside = isOutside(event); });
+  dialog.addEventListener("click", (event) => {
+    if (pressedOutside && isOutside(event)) dialog.close();
+  });
+}
+
 $("import-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   $("import-add").disabled = true;
@@ -277,33 +295,69 @@ function chosenBars() {
   return bars.sort((a, b) => a - b);
 }
 
-function begin(script) {
+/** The first step to play, or -1 if there are no notes in the chosen bars. */
+function startingStep() {
+  const [first, last] = chosenBars() ?? [startBar, Infinity];
+  return engine.steps.findIndex((_, i) => barOf(i) >= first && barOf(i) <= last);
+}
+
+/** Moves to a bar, to play from there: before playing, during it, or in a demo. */
+function goTo(bar) {
+  if (!engine) return;
+  startBar = Math.min(Number($("place").max), Math.max(1, Math.round(bar) || 1));
+  if (!performing()) {
+    $("some").checked = false; // Choosing a place means no longer repeating those bars.
+    showChosenBars();
+    hint(startingStep());
+    setStatus(`Ready to play from bar ${startBar}`);
+    return;
+  }
+  session.first = startingStep();
+  session.position = -1;
+  session.heard = new Set();
+  engine.skipTo(startBar);
+  hint(session.first);
+  if (session.demo) session.script = demoFrom(session.first, seconds() - session.started);
+  else setStatus(`Moved to bar ${startBar}. Play when you are ready.`);
+}
+
+/** The rest of the demo from a step, moved in time to begin just after `now`. */
+function demoFrom(step, now) {
+  const rest = session.demo.slice(Math.max(0, session.demo.findIndex((press) => press.step >= step)));
+  const wait = now + 0.5 - rest[0].time;
+  return rest.map(({ time, pitch }) => ({ time: time + wait, pitch }));
+}
+
+/** @param demo key presses to simulate, or undefined when a person is playing */
+function begin(demo) {
   showName(); // Leaves the renaming form, if it was open.
   $("error").textContent = "";
-  const bars = script ? undefined : chosenBars();
-  if (!engine.start(bars)) {
+  const first = startingStep();
+  const bars = demo ? undefined : chosenBars();
+  if (first < 0 || !engine.start(bars)) {
     $("error").textContent = "You have no notes to play in those bars. Choose some others.";
     return;
   }
-  const first = bars ? engine.steps.findIndex((_, i) => barOf(i) >= bars[0]) : 0;
+  if (!bars && first > 0) engine.skipTo(barOf(first));
   startSound();
   keepScreenOn();
   session = {
     bars, first, // Where practice starts, as a step.
-    script, // Key presses to simulate, or undefined when a person is playing.
+    demo, script: undefined, // All the key presses to simulate, and those still to come.
     started: seconds(),
     presses: [], marks: new Map(), slips: [], heard: new Set(),
     position: -1, onset: 0, secondsPerBeat: 0.5,
     timer: setInterval(tick, 10),
   };
+  if (demo) session.script = demoFrom(first, 0);
   hint(first);
-  $("play").textContent = script ? "Stop" : "Finish and save";
+  $("play").textContent = demo ? "Stop" : "Finish and save";
   lock(true, true);
   $("tempo").textContent = "";
   // On a small screen the button can be below the score it starts.
   const { top, bottom } = $("roll").getBoundingClientRect();
   if (top < 0 || bottom > innerHeight) $("stage").scrollIntoView();
-  setStatus(script ? "Simulated player starting" : settings.hints ? "Listening. Start with the highlighted key." : "Listening. Start when you are ready.");
+  setStatus(demo ? "Simulated player starting" : settings.hints ? "Listening. Start with the highlighted key." : "Listening. Start when you are ready.");
 }
 
 async function finish() {
@@ -314,6 +368,7 @@ async function finish() {
   $("play").textContent = "Start playing";
   if (script || presses.length === 0) {
     lock(false);
+    hint(startingStep());
     setStatus("Ready when you are");
     return;
   }
@@ -321,6 +376,7 @@ async function finish() {
   lock(true);
   try {
     showProgress(await saveSession(piece.id, toText(hands), presses));
+    hint(startingStep());
     setStatus("Saved. Your review is below.");
   } catch (error) {
     setStatus("Not saved");
@@ -393,9 +449,8 @@ function handle(pitch, time, audible) {
   }
   if (movement === "JUMPED") {
     const { beat } = engine.steps[position];
-    setStatus(s.bars && position === s.first
-      ? `Playing ${barRange(...s.bars)}`
-      : `Found you in bar ${barOf(position)}`);
+    setStatus(position !== s.first ? `Found you in bar ${barOf(position)}`
+      : s.bars ? `Playing ${barRange(...s.bars)}` : `Playing from bar ${barOf(position)}`);
     for (const note of [...s.marks.keys()]) if (note.beat >= beat) s.marks.delete(note);
     s.slips = s.slips.filter((slip) => slip.beat < beat);
     s.foundAt = time;
@@ -442,14 +497,27 @@ function beatAt(time) {
 
 function frame() {
   if (render) {
-    const bars = performing() ? session.bars : chosenBars();
-    const beat = performing() ? beatAt(seconds() - session.started)
-      : bars ? (bars[0] - 1) * engine.beatsPerBar
-      : session ? beatAt(Infinity) : engine.steps[0].beat;
+    const playing = performing();
+    const bars = playing ? session.bars : chosenBars();
+    const beat = playing ? beatAt(seconds() - session.started)
+      : engine.steps[startingStep()]?.beat ?? (bars[0] - 1) * engine.beatsPerBar;
     render({ beat, bars, marks: session?.marks ?? new Map(), slips: session?.slips ?? [] });
+    showPlace(playing && session.position >= 0 ? barOf(session.position) : bars ? bars[0] : startBar);
   }
   requestAnimationFrame(frame);
 }
+
+function showPlace(bar) {
+  if ($("place").valueAsNumber !== bar) $("place").value = bar;
+  // Not while someone is typing in it.
+  if (document.activeElement !== $("bar") && $("bar").valueAsNumber !== bar) $("bar").value = bar;
+}
+
+$("place").addEventListener("input", (event) => goTo(event.target.valueAsNumber));
+$("bar").addEventListener("change", (event) => {
+  event.target.blur(); // So the letter keys play notes again.
+  goTo(event.target.valueAsNumber);
+});
 
 function setStatus(text) {
   if ($("status").textContent !== text) $("status").textContent = text;
@@ -629,7 +697,10 @@ function showChosenBars() {
     button.ariaPressed = Number(button.textContent) >= first && Number(button.textContent) <= last;
   }
 }
-$("some").addEventListener("change", showChosenBars);
+$("some").addEventListener("change", () => {
+  showChosenBars();
+  hint(startingStep());
+});
 
 // Changing a bar number means wanting to practise those bars.
 for (const id of ["first-bar", "last-bar"]) {

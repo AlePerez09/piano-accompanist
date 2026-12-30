@@ -66,7 +66,16 @@ nav a[aria-current], .band .segments [aria-pressed=true] { background: #fff; col
 /* A menu that looks like the links beside it: the real one lies invisibly on top. */
 .menu { position: relative; }
 .menu select { position: absolute; inset: 0; width: 100%; min-height: 0; padding: 0; opacity: 0; }
-.menu select option { color: #1b0d12; background: #fff; }
+/* The lists that open from the band: dark, with the row being pointed at in white.
+   Browsers without base-select draw their own highlight. */
+.band option { background: var(--stage); color: #fff; }
+@supports (appearance: base-select) {
+  .band select, .band ::picker(select) { appearance: base-select; }
+  .band select { align-items: center; }
+  .band ::picker(select) { margin-top: 4px; padding: 6px; border: 1px solid rgb(255 255 255 / .3); border-radius: 10px; background: var(--stage); box-shadow: 0 10px 30px rgb(0 0 0 / .45); max-width: calc(100vw - 32px); max-height: 60vh; }
+  .band option { min-height: 44px; padding: 0 14px 0 10px; border-radius: 6px; background: none; cursor: pointer; font-weight: 600; white-space: normal; }
+  .band option:hover, .band select:not(:has(option:hover)) option:focus { background: #fff; color: #1b0d12; outline: 0; }
+}
 .menu:has(:focus-visible) { outline: 3px solid #fff; outline-offset: 2px; }
 #rename-form { display: grid; gap: 12px; max-width: 620px; }
 #rename-form label { font-weight: 600; }
@@ -84,6 +93,10 @@ nav a[aria-current], .band .segments [aria-pressed=true] { background: #fff; col
 .status { display: flex; justify-content: space-between; gap: 16px; padding-block: 14px 10px; font-variant-numeric: tabular-nums; }
 /* roll.js takes the colour of right notes from here. */
 #roll { display: block; width: 100%; height: 270px; color: var(--glow); }
+.place { display: flex; align-items: center; gap: 8px; padding-block: 6px 10px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.place #bar { margin-left: 4px; background: rgb(255 255 255 / .12); border-color: rgb(255 255 255 / .35); }
+#place { flex: 1; min-width: 80px; height: 44px; margin-left: 12px; accent-color: #fff; }
+.place :disabled { opacity: .5; }
 #keys { height: 142px; border-top: 9px solid var(--felt); background: #120a0d; overflow: hidden; touch-action: none; user-select: none; -webkit-tap-highlight-color: transparent; }
 #keys div { position: relative; height: 100%; }
 #keys button { position: absolute; top: 0; min-height: 0; padding: 0 0 6px; border: 1px solid #1b0f14; border-top: 0; border-radius: 0 0 5px 5px; display: flex; align-items: flex-end; justify-content: center; font-size: 13px; }
@@ -177,6 +190,7 @@ th:first-child, td:first-child { text-align: left; }
   .heading { padding-block: 0 8px; }
   .links { gap: 0 14px; }
   .status { padding-block: 6px 4px; }
-  #roll { height: 40vh; min-height: 130px; }
-  #keys { height: 40vh; min-height: 100px; }
+  .place { padding-block: 0; }
+  #roll { height: 34vh; min-height: 110px; }
+  #keys { height: 36vh; min-height: 100px; }
 }

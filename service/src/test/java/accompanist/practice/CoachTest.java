@@ -110,4 +110,16 @@ class CoachTest {
         assertThat(review.lastBar()).isEqualTo(2);
         assertThat(review.drift()).isZero();
     }
+
+    @Test
+    void choosingAnotherBarIsNotAMistake() {
+        var presses = steady(0, 6);
+        presses.add(new Press(5, 40, -1, Movement.STAYED)); // Before finding the first key there.
+        presses.add(new Press(9, 60 + 12, 12, Movement.JUMPED));
+        IntStream.range(13, 16).forEach(i -> presses.add(advance(9 + (i - 12) * 0.5, i)));
+        var review = Coach.review(melody, presses);
+        assertThat(review.accuracy()).isEqualTo(1);
+        assertThat(review.bars()).extracting(Coach.Bar::bar).containsExactly(1, 2, 4);
+        assertThat(review.drift()).isZero();
+    }
 }

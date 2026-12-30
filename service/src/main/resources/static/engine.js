@@ -37,13 +37,15 @@ export async function loadEngine(midi) {
     accompaniment: rows(rust.accompaniment(), 3).map(([beat, beats, pitch]) => ({ beat, beats, pitch })),
     /** Plays the whole piece, or repeats bars [first, last]. False if there is nothing to play there. */
     start: (bars) => rust.start(...(bars ?? [0, 0])) === 1,
+    /** Moves the performance to a bar, to begin there. */
+    skipTo: (bar) => rust.skip_to(bar) === 1,
     press(pitch, time) {
       const [[position, movement, confidence, secondsPerBeat]] = rows(rust.press(pitch, time), 4);
       return { position, movement: MOVEMENTS[movement], confidence, secondsPerBeat };
     },
     poll: (now) => rows(rust.poll(now), 3).map(([time, seconds, pitch]) => ({ time, seconds, pitch })),
-    /** Empty if the piece is too short. */
-    simulate: (scenario, seed) => rows(rust.simulate(scenario, seed), 2).map(([time, pitch]) => ({ time, pitch })),
+    /** The key presses of a simulated player, with the step meant by each. Empty if the piece is too short. */
+    simulate: (scenario, seed) => rows(rust.simulate(scenario, seed), 3).map(([time, pitch, step]) => ({ time, pitch, step })),
   };
 }
 

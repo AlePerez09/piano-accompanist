@@ -175,6 +175,13 @@ pub extern "C" fn start(first: usize, last: usize) -> i32 {
     })
 }
 
+/// Moves the performance to a bar, to begin there. Returns 0 if the player has
+/// no notes from there on.
+#[no_mangle]
+pub extern "C" fn skip_to(bar: usize) -> i32 {
+    with(|app| app.accompanist.as_mut().is_some_and(|a| a.skip_to(bar)).into())
+}
+
 /// Handles a key press. One row: position (-1 before the first note),
 /// movement (0 stayed, 1 advanced, 2 jumped, 3 completed), confidence, seconds per beat.
 #[no_mangle]
@@ -210,7 +217,8 @@ pub extern "C" fn poll(now: f64) -> usize {
     })
 }
 
-/// A simulated performance. Rows of time, pitch; none if the piece is too short.
+/// A simulated performance. Rows of time, pitch, and the step meant or -1 for an
+/// accidental key; none if the piece is too short.
 #[no_mangle]
 pub extern "C" fn simulate(scenario: usize, seed: u32) -> usize {
     with(|app| {
@@ -218,7 +226,7 @@ pub extern "C" fn simulate(scenario: usize, seed: u32) -> usize {
             return 0;
         };
         let Some(played) = perform(score, style, seed.into()) else { return 0 };
-        app.output = played.iter().flat_map(|p| [p.time, p.pitch.into()]).collect();
+        app.output = played.iter().flat_map(|p| [p.time, p.pitch.into(), p.truth.map_or(-1.0, |step| step as f64)]).collect();
         played.len()
     })
 }
