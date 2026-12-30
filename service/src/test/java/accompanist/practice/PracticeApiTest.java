@@ -3,6 +3,7 @@ package accompanist.practice;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -25,8 +26,15 @@ class PracticeApiTest {
     @Autowired
     private MockMvc http;
 
+    private static final String ODE = "/api/pieces/ode-to-joy";
+
+    private ResultActions keepTake(String piece, String hands, byte[] midi) throws Exception {
+        return http.perform(put(piece + "/takes/" + hands).contentType("audio/midi").content(midi));
+    }
+
     private ResultActions save(String presses) throws Exception {
-        return http.perform(post("/api/pieces/ode-to-joy/sessions")
+        keepTake(ODE, "0", odeToJoy()).andExpect(status().isOk());
+        return http.perform(post(ODE + "/takes/0/sessions")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"presses\":" + presses + "}"));
     }
@@ -40,7 +48,7 @@ class PracticeApiTest {
                  {"time":1.0,"pitch":66,"position":2,"movement":"ADVANCED"},
                  {"time":1.5,"pitch":67,"position":3,"movement":"ADVANCED"}]""")
                 .andExpect(status().isCreated());
-        http.perform(get("/api/pieces/ode-to-joy/progress"))
+        http.perform(get(ODE + "/takes/0/progress"))
                 .andExpect(jsonPath("$.sessions.length()").value(1))
                 .andExpect(jsonPath("$.sessions[0].accuracy").value(0.75))
                 .andExpect(jsonPath("$.focus[0].bar").value(1));
@@ -59,7 +67,9 @@ class PracticeApiTest {
 
     @Test
     void unknownPieceIsNotFound() throws Exception {
-        http.perform(get("/api/pieces/nope/progress")).andExpect(status().isNotFound());
+        http.perform(get("/api/pieces/nope/source.mid")).andExpect(status().isNotFound());
+        http.perform(get("/api/pieces/nope/takes/0/progress")).andExpect(status().isNotFound());
+        keepTake("/api/pieces/nope", "0", odeToJoy()).andExpect(status().isNotFound());
     }
 
     private ResultActions upload(String title, byte[] midi) throws Exception {
@@ -67,7 +77,7 @@ class PracticeApiTest {
     }
 
     private byte[] odeToJoy() throws Exception {
-        return http.perform(get("/api/pieces/ode-to-joy/score.mid")).andReturn().getResponse().getContentAsByteArray();
+        return http.perform(get(ODE + "/source.mid")).andReturn().getResponse().getContentAsByteArray();
     }
 
     @Test
@@ -77,28 +87,53 @@ class PracticeApiTest {
                 .andReturn().getResponse().getContentAsString();
         String piece = "/api/pieces/" + JsonPath.read(body, "$.id");
         http.perform(get("/api/pieces")).andExpect(jsonPath("$[1].title").value("My song"));
-        http.perform(get(piece + "/score.mid")).andExpect(content().bytes(odeToJoy()));
-        http.perform(post(piece + "/sessions").contentType(MediaType.APPLICATION_JSON).content(
+        http.perform(get(piece + "/source.mid")).andExpect(content().bytes(odeToJoy()));
+        keepTake(piece, "0", odeToJoy()).andExpect(content().bytes(odeToJoy()));
+        http.perform(post(piece + "/takes/0/sessions").contentType(MediaType.APPLICATION_JSON).content(
                 "{\"presses\":[{\"time\":0,\"pitch\":64,\"position\":0,\"movement\":\"ADVANCED\"}]}"))
                 .andExpect(jsonPath("$.sessions.length()").value(1));
 
         http.perform(delete(piece)).andExpect(status().isNoContent());
-        http.perform(get(piece + "/progress")).andExpect(status().isNotFound());
+        http.perform(get(piece + "/takes/0/progress")).andExpect(status().isNotFound());
         http.perform(get("/api/pieces")).andExpect(jsonPath("$.length()").value(1));
     }
 
     @Test
     void rejectsUnusableUploads() throws Exception {
         upload("Song", "not midi".getBytes()).andExpect(status().isBadRequest());
-        upload("Song", Arrays.copyOf(odeToJoy(), 60)).andExpect(status().isBadRequest());
         upload("Song", new byte[2_000_001]).andExpect(status().isBadRequest());
         upload(" ", odeToJoy()).andExpect(status().isBadRequest());
         upload("x".repeat(101), odeToJoy()).andExpect(status().isBadRequest());
     }
 
     @Test
+    void eachChoiceOfHandsHasItsOwnHistory() throws Exception {
+        save("[{\"time\":0,\"pitch\":64,\"position\":0,\"movement\":\"ADVANCED\"}]").andExpect(status().isCreated());
+        keepTake(ODE, "0,1", odeToJoy()).andExpect(status().isOk());
+        http.perform(get(ODE + "/takes/0,1/progress")).andExpect(jsonPath("$.sessions.length()").value(0));
+        http.perform(get(ODE + "/takes/0/progress")).andExpect(jsonPath("$.sessions.length()").value(1));
+    }
+
+    @Test
+    void theFirstTakeIsKept() throws Exception {
+        var prepared = odeToJoy();
+        var later = prepared.clone();
+        later[later.length - 5] ^= 1;
+        keepTake(ODE, "1-top", prepared).andExpect(content().bytes(prepared));
+        keepTake(ODE, "1-top", later).andExpect(content().bytes(prepared));
+    }
+
+    @Test
+    void rejectsUnusableTakes() throws Exception {
+        keepTake(ODE, "left", odeToJoy()).andExpect(status().isBadRequest());
+        keepTake(ODE, "0", "not midi".getBytes()).andExpect(status().isBadRequest());
+        keepTake(ODE, "0", Arrays.copyOf(odeToJoy(), 60)).andExpect(status().isBadRequest());
+        keepTake(ODE, "0", new byte[2_000_001]).andExpect(status().isBadRequest());
+    }
+
+    @Test
     void includedPieceCannotBeRemoved() throws Exception {
         http.perform(delete("/api/pieces/ode-to-joy")).andExpect(status().isNotFound());
-        http.perform(get("/api/pieces/ode-to-joy/progress")).andExpect(status().isOk());
+        http.perform(get(ODE + "/source.mid")).andExpect(status().isOk());
     }
 }

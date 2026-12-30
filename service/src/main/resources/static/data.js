@@ -5,17 +5,31 @@ export async function listPieces() {
   return (await request("api/pieces")).json();
 }
 
-export async function loadMidi(id) {
-  return (await request(`api/pieces/${id}/score.mid`)).arrayBuffer();
+/** The whole piece, before any hands were chosen. */
+export async function loadSource(id) {
+  return (await request(`api/pieces/${id}/source.mid`)).arrayBuffer();
 }
 
-export async function loadProgress(id) {
-  return (await request(`api/pieces/${id}/progress`)).json();
+/**
+ * Stores the piece as prepared for these hands, unless that was done before.
+ * Returns the stored one: play that, so that positions match earlier sessions.
+ */
+export async function keepTake(id, hands, midi) {
+  const response = await request(`api/pieces/${id}/takes/${hands}`, {
+    method: "PUT",
+    headers: { "Content-Type": "audio/midi" },
+    body: midi,
+  });
+  return response.arrayBuffer();
+}
+
+export async function loadProgress(id, hands) {
+  return (await request(`api/pieces/${id}/takes/${hands}/progress`)).json();
 }
 
 /** Returns the updated progress. */
-export async function saveSession(id, presses) {
-  const response = await request(`api/pieces/${id}/sessions`, {
+export async function saveSession(id, hands, presses) {
+  const response = await request(`api/pieces/${id}/takes/${hands}/sessions`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ presses }),
@@ -23,11 +37,11 @@ export async function saveSession(id, presses) {
   return response.json();
 }
 
-export async function addPiece(title, midi) {
+export async function addPiece(title, source) {
   const response = await request(`api/pieces?title=${encodeURIComponent(title)}`, {
     method: "POST",
     headers: { "Content-Type": "audio/midi" },
-    body: midi,
+    body: source,
   });
   return response.json();
 }

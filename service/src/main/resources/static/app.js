@@ -1,5 +1,6 @@
-import { addPiece, listPieces, loadMidi, loadProgress, removePiece, reportLink, saveSession } from "./data.js";
+import { addPiece, keepTake, listPieces, loadProgress, loadSource, removePiece, reportLink, saveSession } from "./data.js";
 import { importMidi, loadEngine } from "./engine.js";
+import { choices, describeHands, fromText, toText } from "./hands.js";
 import { barRange, count, describe, fillHistory } from "./review.js";
 import { createRoll } from "./roll.js";
 import { outputDelay, playComputer, playPlayer, startSound } from "./sound.js";
@@ -16,7 +17,7 @@ const LABELS = { Semicolon: ";", Quote: "'" };
 const LOWEST_G = 7;
 const HIGHEST_G = 103;
 
-let pieces, piece, engine, render, session, progress;
+let pieces, piece, source, hands, engine, render, session, progress;
 let firstKey = 55; // The pitch played by the A key.
 
 async function main() {
@@ -34,13 +35,30 @@ async function refreshPieces() {
   $("piece").replaceChildren(...pieces.map((p) => new Option(p.title, p.id)));
 }
 
-async function openPiece(id) {
+/** The piece as a MIDI file for these hands, checked to be playable. */
+async function prepare(from, choice) {
+  const { midi } = from.choose(choice);
+  const { steps } = await loadEngine(midi);
+  if (steps.length < 2) throw new Error("The part you play needs at least two notes, one after the other.");
+  return midi;
+}
+
+const handsKey = (id) => `accompanist-hands-${id}`;
+
+/** Opens a piece with the given hands, or those last used for it. */
+async function openPiece(id, newHands = fromText(localStorage.getItem(handsKey(id)) ?? "0")) {
   lock(true);
   $("error").textContent = "";
   setStatus("Loading");
   try {
-    const loaded = await loadProgress(id);
-    engine = await loadEngine(await loadMidi(id));
+    const newSource = await importMidi(await loadSource(id));
+    const key = toText(newHands);
+    const take = await keepTake(id, key, await prepare(newSource, newHands));
+    const loaded = await loadProgress(id, key);
+    const samePiece = piece?.id === id;
+    engine = await loadEngine(take);
+    [source, hands] = [newSource, newHands];
+    localStorage.setItem(handsKey(id), key);
     piece = pieces.find((p) => p.id === id);
     session = undefined;
     render = createRoll($("roll"), engine);
@@ -52,24 +70,47 @@ async function openPiece(id) {
     firstKey = bestOctave();
     buildKeys();
     hint(0);
-    $("whole").checked = true;
     const lastBar = barOf(engine.steps.length - 1);
     for (const input of [$("first-bar"), $("last-bar")]) input.max = lastBar;
-    [$("first-bar").value, $("last-bar").value] = [1, Math.min(4, lastBar)];
+    if (!samePiece) { // Changing hands keeps the bars, to practise them with each.
+      $("whole").checked = true;
+      [$("first-bar").value, $("last-bar").value] = [1, Math.min(4, lastBar)];
+    }
+    $("practice-heading").textContent = source.parts.length > 1
+      ? `Your practice: ${describeHands(source.parts, hands)}` : "Your practice";
     showProgress(loaded);
     setStatus("Ready when you are");
   } catch (error) {
     setStatus("Could not open this piece");
     $("error").textContent = error.message;
   } finally {
-    if (piece) $("piece").value = piece.id;
+    if (piece) {
+      $("piece").value = piece.id;
+      showHands();
+    }
     lock(false);
   }
 }
 
+const OTHER = "other";
+
+function showHands() {
+  $("hands").replaceChildren(
+    ...choices(source.parts, hands).map(({ value, label }) => new Option(label, value)),
+    new Option("Something else…", OTHER));
+  $("hands").value = toText(hands);
+}
+
+$("hands").addEventListener("change", (event) => {
+  const { value } = event.target;
+  if (value !== OTHER) return openPiece(piece.id, fromText(value));
+  event.target.value = toText(hands); // In case the dialog is cancelled.
+  askForHands({ source, piece }, hands);
+});
+
 /** Stops the piece changing during a performance, or anything starting during a load. */
 function lock(locked, playing = false) {
-  for (const id of ["piece", "add", "remove", "demo", "share", "whole", "some", "first-bar", "last-bar"]) $(id).disabled = locked;
+  for (const id of ["piece", "hands", "add", "remove", "demo", "share", "whole", "some", "first-bar", "last-bar"]) $(id).disabled = locked;
   $("play").disabled = (locked && !playing) || !piece;
 }
 
@@ -79,6 +120,7 @@ $("remove").addEventListener("click", async () => {
   if (!confirm(`Remove "${piece.title}" and its practice history?`)) return;
   try {
     await removePiece(piece.id);
+    localStorage.removeItem(handsKey(piece.id));
     await refreshPieces();
     await openPiece(pieces[0].id);
   } catch (error) {
@@ -86,7 +128,9 @@ $("remove").addEventListener("click", async () => {
   }
 });
 
-let incoming; // The MIDI file being added, and the part chosen from it.
+// What the dialog is about: a source, the choice made from it, and either the
+// file being added or the piece whose hands are being changed.
+let incoming;
 
 $("add").addEventListener("click", () => $("file").click());
 $("file").addEventListener("change", async (event) => {
@@ -94,38 +138,52 @@ $("file").addEventListener("change", async (event) => {
   event.target.value = ""; // So choosing the same file again still counts.
   if (!file) return;
   $("error").textContent = "";
+  let added;
   try {
-    incoming = { source: await importMidi(await file.arrayBuffer()) };
+    const midi = await file.arrayBuffer();
+    added = { source: await importMidi(midi), midi };
   } catch (error) {
     // The engine explains expected problems; a crash means the file is damaged.
     const reason = error instanceof WebAssembly.RuntimeError ? "The file seems to be damaged." : error.message;
     $("error").textContent = `${file.name} could not be added. ${reason}`;
     return;
   }
-  const { parts } = incoming.source;
+  const { parts } = added.source;
   // The melody is usually the highest part, ignoring those that barely play.
   const busiest = Math.max(...parts.map((p) => p.notes));
   const likely = parts.filter((p) => p.notes >= busiest / 4)
     .reduce((a, b) => (b.averagePitch > a.averagePitch ? b : a));
-  $("import-parts").replaceChildren(...parts.map((p, i) => {
+  $("import-title").value = file.name.replace(/\.midi?$/i, "").replace(/[_-]+/g, " ").trim().slice(0, 100);
+  askForHands(added, { parts: [parts.indexOf(likely)], topLine: false });
+});
+
+function askForHands(about, { parts, topLine }) {
+  incoming = about;
+  const adding = !about.piece;
+  $("import-heading").textContent = adding ? "Add a piece" : `Choose what you play in ${about.piece.title}`;
+  $("import-add").textContent = adding ? "Add piece" : "Use these";
+  $("import-title").parentElement.hidden = $("import-title").disabled = !adding;
+  $("import-parts").replaceChildren(...about.source.parts.map((p, i) => {
     const label = document.createElement("label");
-    const box = Object.assign(document.createElement("input"), { type: "checkbox", value: i, checked: p === likely });
+    const box = Object.assign(document.createElement("input"), { type: "checkbox", value: i, checked: parts.includes(i) });
     label.append(box, ` ${p.name} (${count(p.notes, "note")})`);
     return label;
   }));
-  $("import-all").checked = true;
-  $("import-title").value = file.name.replace(/\.midi?$/i, "").replace(/[_-]+/g, " ").trim().slice(0, 100);
+  $(topLine ? "import-top" : "import-all").checked = true;
   $("import").showModal();
   chooseParts();
-});
+}
 
 function chooseParts() {
   $("import-error").textContent = $("import-summary").textContent = "";
   incoming.chosen = undefined;
   try {
-    const chosen = [...$("import-parts").querySelectorAll(":checked")].map((box) => Number(box.value));
-    incoming.chosen = incoming.source.choose(chosen, $("import-top").checked);
-    const { notes, others } = incoming.chosen;
+    const chosen = {
+      parts: [...$("import-parts").querySelectorAll(":checked")].map((box) => Number(box.value)),
+      topLine: $("import-top").checked,
+    };
+    const { notes, others } = incoming.source.choose(chosen);
+    incoming.chosen = chosen;
     $("import-summary").textContent = others
       ? `You play ${count(notes, "note")} and the computer plays ${others}.`
       : "You play everything. The computer follows and reviews your playing, but has nothing to add.";
@@ -143,10 +201,14 @@ $("import-form").addEventListener("submit", async (event) => {
   $("import-add").disabled = true;
   $("import-error").textContent = "";
   try {
-    const added = await addPiece($("import-title").value, incoming.chosen.midi);
+    let { id } = incoming.piece ?? {};
+    if (!id) {
+      await prepare(incoming.source, incoming.chosen); // Fails if it could not be played.
+      ({ id } = await addPiece($("import-title").value, incoming.midi));
+      await refreshPieces();
+    }
     $("import").close();
-    await refreshPieces();
-    await openPiece(added.id);
+    await openPiece(id, incoming.chosen);
   } catch (error) {
     $("import-error").textContent = error.message;
     $("import-add").disabled = false;
@@ -206,7 +268,7 @@ async function finish() {
   setStatus("Saving");
   lock(true);
   try {
-    showProgress(await saveSession(piece.id, presses));
+    showProgress(await saveSession(piece.id, toText(hands), presses));
     setStatus("Saved. Your review is below.");
   } catch (error) {
     setStatus("Not saved");
@@ -520,13 +582,14 @@ async function prepareReport() {
   const name = $("share-name").value.trim();
   localStorage.setItem(NAME_KEY, name);
   const sessions = progress.sessions.slice(0, SESSIONS_TO_SHARE);
-  const report = { name, title: piece.title, made: new Date().toISOString(), ...progress, sessions };
+  const title = source.parts.length > 1 ? `${piece.title} (${describeHands(source.parts, hands)})` : piece.title;
+  const report = { name, title, made: new Date().toISOString(), ...progress, sessions };
   const [{ accuracy, firstBar, lastBar }] = sessions;
-  const text = `${name ? `${name}'s practice` : "Practice"}: ${piece.title}. Latest session: `
+  const text = `${name ? `${name}'s practice` : "Practice"}: ${title}. Latest session: `
     + `${Math.round(accuracy * 100)}% right in ${barRange(firstBar, lastBar)}. ${describe(progress)}`;
   const url = await reportLink(report);
   // Typing quickly can finish out of order; keep only the current name's report.
-  if (name === $("share-name").value.trim()) shared = { title: `Practice report: ${piece.title}`, text, ...(url && { url }) };
+  if (name === $("share-name").value.trim()) shared = { title: `Practice report: ${title}`, text, ...(url && { url }) };
   $("share-about").textContent = url
     ? "This makes a link to a read-only report of your recent sessions. Anyone with the link can see it."
     : "This shares a short summary as text. The online version of this app can share a full report as a link.";

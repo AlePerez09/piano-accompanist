@@ -199,14 +199,14 @@ pub fn save(score: &Score) -> Result<Vec<u8>, Box<dyn Error>> {
         meta(MetaMessage::EndOfTrack),
     ]);
     let player: Vec<Note> = score.steps.iter().flat_map(|s| s.notes.iter().copied()).collect();
-    smf.tracks.push(track(&player, 0));
-    smf.tracks.push(track(&score.accompaniment, 1));
+    smf.tracks.push(track("Melody", &player, 0));
+    smf.tracks.push(track("Accompaniment", &score.accompaniment, 1));
     let mut bytes = Vec::new();
     smf.write_std(&mut bytes)?;
     Ok(bytes)
 }
 
-fn track(notes: &[Note], channel: u8) -> Track<'static> {
+fn track(name: &'static str, notes: &[Note], channel: u8) -> Track<'static> {
     let tick = |beat: f64| (beat * f64::from(TICKS)).round() as u32;
     let mut events: Vec<(u32, bool, u8)> = notes
         .iter()
@@ -218,15 +218,13 @@ fn track(notes: &[Note], channel: u8) -> Track<'static> {
         .collect();
     events.sort(); // At equal times, note-off (false) comes before note-on.
     let mut last = 0;
-    let mut out: Track = events
-        .into_iter()
-        .map(|(at, on, pitch)| {
+    let mut out = vec![TrackEvent { delta: 0.into(), kind: TrackEventKind::Meta(MetaMessage::TrackName(name.as_bytes())) }];
+    out.extend(events.into_iter().map(|(at, on, pitch)| {
             let (key, vel) = (pitch.into(), 80.into());
             let message = if on { MidiMessage::NoteOn { key, vel } } else { MidiMessage::NoteOff { key, vel } };
             let delta = (at - std::mem::replace(&mut last, at)).into();
             TrackEvent { delta, kind: TrackEventKind::Midi { channel: channel.into(), message } }
-        })
-        .collect();
+        }));
     out.push(TrackEvent { delta: 0.into(), kind: TrackEventKind::Meta(MetaMessage::EndOfTrack) });
     out
 }

@@ -54,8 +54,8 @@ export async function importMidi(midi) {
   if (parts.length === 0) throw failure();
   return {
     parts: parts.map(([notes, averagePitch], i) => ({ name: text(rust.part_name(i)), notes, averagePitch })),
-    /** The piece with these parts for the player: every note, or only the top line. */
-    choose(chosen, topLine) {
+    /** Prepares the piece for { parts, topLine }: every note of those parts, or only their top line. */
+    choose({ parts: chosen, topLine }) {
       for (const part of chosen) rust.choose(part);
       if (!rust.load(topLine ? 1 : 0)) throw failure();
       const notes = rust.player();

@@ -21,16 +21,18 @@ public class Sessions {
         this.json = json;
     }
 
-    public void save(String piece, Instant playedAt, List<Press> presses) {
-        db.sql("INSERT INTO session (piece, played_at, presses) VALUES (?, ?, ?)")
-                .params(piece, playedAt.atOffset(ZoneOffset.UTC), json.writeValueAsString(presses))
+    public void save(String piece, String hands, Instant playedAt, List<Press> presses) {
+        db.sql("INSERT INTO session (piece, hands, played_at, presses) VALUES (?, ?, ?, ?)")
+                .params(piece, hands, playedAt.atOffset(ZoneOffset.UTC), json.writeValueAsString(presses))
                 .update();
     }
 
-    /** Most recent first. */
-    public List<Session> recent(String piece, int limit) {
-        return db.sql("SELECT id, played_at, presses FROM session WHERE piece = ? ORDER BY played_at DESC, id DESC LIMIT ?")
-                .params(piece, limit)
+    /** Sessions of this piece with these hands, most recent first. */
+    public List<Session> recent(String piece, String hands, int limit) {
+        return db.sql("""
+                        SELECT id, played_at, presses FROM session WHERE piece = ? AND hands = ?
+                        ORDER BY played_at DESC, id DESC LIMIT ?""")
+                .params(piece, hands, limit)
                 .query((row, n) -> new Session(
                         row.getLong("id"),
                         row.getObject("played_at", OffsetDateTime.class).toInstant(),

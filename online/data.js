@@ -14,17 +14,32 @@ export async function listPieces() {
   return [INCLUDED, ...added.map(({ id, title }) => ({ id, title, builtIn: false }))];
 }
 
-export async function loadMidi(id) {
+/** The whole piece, before any hands were chosen. */
+export async function loadSource(id) {
   if (id === INCLUDED.id) return (await fetch("ode-to-joy.mid")).arrayBuffer();
   const piece = await run("pieces", "readonly", (store) => store.get(id));
   if (!piece) throw new Error("This piece is no longer on this device.");
   return piece.midi;
 }
 
-export async function loadProgress(id) {
+/**
+ * Stores the piece as prepared for these hands, unless that was done before.
+ * Returns the stored one: play that, so that positions match earlier sessions.
+ */
+export async function keepTake(id, hands, midi) {
+  const stored = await run("takes", "readonly", (store) => store.get([id, hands]));
+  if (stored) return stored.midi;
+  const take = { piece: id, hands, midi: midi.slice().buffer };
+  await run("takes", "readwrite", (store) => store.put(take));
+  return take.midi;
+}
+
+export async function loadProgress(id, hands) {
   const saved = await run("sessions", "readonly", (store) => store.index("piece").getAll(id));
-  const recent = saved.reverse().slice(0, HISTORY); // Keys count up, so this is latest first.
-  const { steps, beatsPerBar } = await loadEngine(await loadMidi(id));
+  // Sessions from before hands could be switched used the first part.
+  const recent = saved.filter((s) => (s.hands ?? "0") === hands).reverse().slice(0, HISTORY); // Keys count up, so this is latest first.
+  const take = await run("takes", "readonly", (store) => store.get([id, hands]));
+  const { steps, beatsPerBar } = await loadEngine(take.midi);
   const notes = steps.flatMap((step) => step.notes);
   const { reviews, focus, bars } = JSON.parse(reviewSessions(
     notes.map((n) => n.beat), notes.map((n) => n.pitch), beatsPerBar,
@@ -34,26 +49,25 @@ export async function loadProgress(id) {
 }
 
 /** Returns the updated progress. */
-export async function saveSession(id, presses) {
+export async function saveSession(id, hands, presses) {
   navigator.storage?.persist?.(); // Asks the browser not to clear this when space is short.
   await run("sessions", "readwrite", (store) =>
-    store.add({ piece: id, playedAt: new Date().toISOString(), presses }));
-  return loadProgress(id);
+    store.add({ piece: id, hands, playedAt: new Date().toISOString(), presses }));
+  return loadProgress(id, hands);
 }
 
-export async function addPiece(title, midi) {
+export async function addPiece(title, source) {
   title = title.trim();
   if (!title) throw new Error("The piece needs a title.");
-  const { steps } = await loadEngine(midi);
-  if (steps.length < 2) throw new Error("The part you play needs at least two notes, one after the other.");
-  const piece = { id: crypto.randomUUID(), title, midi: midi.slice().buffer };
+  const piece = { id: crypto.randomUUID(), title, midi: source };
   await run("pieces", "readwrite", (store) => store.add(piece));
   return { id: piece.id, title, builtIn: false };
 }
 
 export async function removePiece(id) {
-  const transaction = (await database()).transaction(["pieces", "sessions"], "readwrite");
+  const transaction = (await database()).transaction(["pieces", "takes", "sessions"], "readwrite");
   transaction.objectStore("pieces").delete(id);
+  transaction.objectStore("takes").delete(IDBKeyRange.bound([id], [id, []])); // Every choice of hands.
   const cursor = transaction.objectStore("sessions").index("piece").openCursor(id);
   cursor.onsuccess = () => {
     cursor.result?.delete();
@@ -66,12 +80,23 @@ let opened;
 
 function database() {
   opened ??= new Promise((resolve, reject) => {
-    const request = indexedDB.open("accompanist", 1);
-    request.onupgradeneeded = () => {
-      request.result.createObjectStore("pieces", { keyPath: "id" });
-      request.result.createObjectStore("sessions", { autoIncrement: true }).createIndex("piece", "piece");
+    const request = indexedDB.open("accompanist", 2);
+    request.onupgradeneeded = ({ oldVersion }) => {
+      if (oldVersion < 1) {
+        request.result.createObjectStore("pieces", { keyPath: "id" });
+        request.result.createObjectStore("sessions", { autoIncrement: true }).createIndex("piece", "piece");
+      }
+      request.result.createObjectStore("takes", { keyPath: ["piece", "hands"] });
     };
-    request.onsuccess = () => resolve(request.result);
+    request.onblocked = () => {
+      opened = undefined; // So reloading is not the only way to try again.
+      reject(new Error("Close any other tabs that have this app open, then reload this page."));
+    };
+    request.onsuccess = () => {
+      // Lets a newer version of the app in another tab update the storage.
+      request.result.onversionchange = () => request.result.close();
+      resolve(request.result);
+    };
     request.onerror = () => reject(new Error("This browser is not allowing storage, which private browsing can cause."));
   });
   return opened;

@@ -39,6 +39,8 @@ Then open <http://localhost:8080>. Your pieces and practice history are saved in
 
 - **Play your own music.** Add a MIDI file and tick the parts you will play: one hand,
   or both. Play every note, or just the top line. The computer plays the rest.
+- **Switch hands.** Change what you play at any time, for example the right hand, then
+  the left, then both. Each choice keeps its own history.
 - **Repeat some bars.** Choose them yourself, or use the buttons the coach suggests.
 - **Share with a teacher.** The online version makes a link to a read-only report. The
   report is inside the link itself, so nothing is stored on a server.

@@ -38,7 +38,8 @@ public class Pieces {
         return pieces;
     }
 
-    public Optional<byte[]> midi(String id) {
+    /** The whole piece, before any hands were chosen. */
+    public Optional<byte[]> source(String id) {
         if (id.equals(INCLUDED.id())) {
             return Optional.of(includedMidi);
         }
@@ -48,8 +49,25 @@ public class Pieces {
                 .optional();
     }
 
-    public Optional<PlayerPart> part(String id) {
-        return midi(id).map(midi -> {
+    /** The piece prepared for these hands, with the player's notes as its first part. */
+    public Optional<byte[]> take(String id, String hands) {
+        return db.sql("SELECT midi FROM take WHERE piece = ? AND hands = ?")
+                .params(id, hands)
+                .query((row, n) -> row.getBytes("midi"))
+                .optional();
+    }
+
+    /** Stores a take unless there already is one, and returns the one that is stored. */
+    @Transactional
+    public byte[] keepTake(String id, String hands, byte[] midi) {
+        return take(id, hands).orElseGet(() -> {
+            db.sql("INSERT INTO take (piece, hands, midi) VALUES (?, ?, ?)").params(id, hands, midi).update();
+            return midi;
+        });
+    }
+
+    public Optional<PlayerPart> part(String id, String hands) {
+        return take(id, hands).map(midi -> {
             try {
                 return PlayerPart.read(new ByteArrayInputStream(midi));
             } catch (IOException e) {
@@ -72,6 +90,7 @@ public class Pieces {
         if (db.sql("DELETE FROM piece WHERE id = ?").param(id).update() == 0) {
             return false;
         }
+        db.sql("DELETE FROM take WHERE piece = ?").param(id).update();
         db.sql("DELETE FROM session WHERE piece = ?").param(id).update();
         return true;
     }
